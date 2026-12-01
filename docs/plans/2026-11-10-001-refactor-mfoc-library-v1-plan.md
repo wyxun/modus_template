@@ -48,7 +48,7 @@ date: 2026-11-10
 具体依据：
 
 - `mfoc/motor/src/mfoc_motor.c` 的 Step 同时采样、计算、提交 PWM；直接引用 perfc 进行前台计时。
-- `mfoc/port/projects/g431_2804/board/mfoc_port.c` 同时处理 AS5600 配置、约 100 ms 校零、ADC 转 PU、母线标定、PWM 和时间；含板级单例状态。
+- `peripheral/stm32g431/mfoc/mfoc_port.c` 同时处理 AS5600 配置、约 100 ms 校零、ADC 转 PU、母线标定、PWM 和时间；含板级单例状态。
 - `mfoc/motor/include/mfoc_feedback.h` 消费完整 Core 输出；辨识主入口消费前拍请求电压；独立磁链叶又依赖 Core 输出。
 - `mfoc/math/include/mfoc_numeric.h` 的 `mfoc_mul_pu` 在 FIXED 下限制输入到 ±1，FLOAT 下直接相乘；PU 并不意味着数值必须在 ±1 内。
 - `mfoc/control/src/mfoc_pi.c` 的 FIXED 每拍积分增量先量化再累加，小误差可能始终无法积累；HFI 已有局部宽积分实践。
@@ -134,7 +134,7 @@ flowchart LR
 
 ### 3.6 Port 接口迁移与原头文件对照
 
-2026-11-10：本节直接函数接口已落实到 `mfoc_port.h`、Motor/Feedback、纯 Encoder 组件与 G431 适配；不增加运行时分派。具体实现与调用前提见 [Port 契约](../../mfoc/docs/port-contract.md)，基线及回归证据见 [迁移验证](../../mfoc/docs/validation/2026-11-10-port-migration.md)。这是 P01/P03/P04 中的 Port 迁移子集，不代表整项工作包或发布门禁完成。
+2026-11-10：本节直接函数接口已落实到 `mfoc_port.h`、Motor/Feedback、纯 Encoder 组件与 G431 适配；不增加运行时分派。具体实现与调用前提见 [Port 契约](../../mfoc/docs/port-contract.md)，基线及回归证据见 [迁移验证](../mfoc/validation/2026-11-10-port-migration.md)。这是 P01/P03/P04 中的 Port 迁移子集，不代表整项工作包或发布门禁完成。
 
 | 当前接口 | 目标处理 | 责任与调用方 |
 | --- | --- | --- |
@@ -270,9 +270,9 @@ Motor_Step → Feedback_Step → port_position → 位置组件读取/外推
 | P07 | 参考生成、反馈选择与激励控制权收口 | P02、P05 | 每拍唯一最终命令；HFI 运行/注入/选择独立可解释 | 完成（[2026-11-17 软件验收](#p07-verification)）。HFI 主反馈获取期保留零 dq 电流闭环；纯注入待台架比较锁定成功率后再议。 |
 | P08 | Motor 层停机模型事务应用 | P02、P06 | 成功统一生效；失败整组保持旧模型和系数 | 同实例停机应用已通过[软件验收](#p08-verification)。外部跨基值导入见该节的接口边界。 |
 | P09 | 四组离线辨识接通与验证 | P03、P05、P07、P08 | Rs/Ld/Lq/磁链/惯量完整公开流程和验证，取消/失败可靠 | 软件完成，实机待验收。[四项软件结果与计算量](../../mfoc/docs/validation/2026-11-19-p09-identification.md) |
-| P10 | 实际 PWM 截止与关键路径优化 | P04、P06、P07、P09 | 发布配置的最坏控制拍按已确认的采样与 PWM 时序完成三相写入，余量至少 20% | 已关闭 G431 实时性门禁。最终 B 发布路径的 FIXED 限幅组合通过 20% 写入与实际异常退出验收。HFI 锁定及辨识重复性由 P09 继续定位。[最终限幅复测](../../mfoc/docs/validation/2026-11-22-p10-g431-limit-gate.md#发布路径复测与关单) |
+| P10 | 实际 PWM 截止与关键路径优化 | P04、P06、P07、P09 | 发布配置的最坏控制拍按已确认的采样与 PWM 时序完成三相写入，余量至少 20% | 已关闭 G431 实时性门禁。最终 B 发布路径的 FIXED 限幅组合通过 20% 写入与实际异常退出验收。HFI 锁定及辨识重复性由 P09 继续定位。[最终限幅复测](../mfoc/validation/2026-11-22-p10-g431-limit-gate.md#发布路径复测与关单) |
 | P11 | 独立构建、配置组合和系统回归 | P02—P10 | 独立目录可链接运行；全部发布组合通过；无隐藏外部依赖 | 完成。[独立消费、ARM 链接和 PU 回放](../../mfoc/docs/validation/2026-11-20-p11-standalone.md)。P10 实机截止余量单独验收。 |
-| P12 | 第二芯片迁移与最终实机验收 | P04、P11 | 换芯片只改适配/配置；发布矩阵中的板上能力均有证据 | 进行中。[AT-MOTOR-EVB V1.1 / AT32F413RCT7](../../mfoc/docs/validation/2026-11-20-p12-at32f413.md) 软件构建和 Port 回放通过，实机待验收。 |
+| P12 | 第二芯片迁移与最终实机验收 | P04、P11 | 换芯片只改适配/配置；发布矩阵中的板上能力均有证据 | 进行中。[AT-MOTOR-EVB V1.1 / AT32F413RCT7](../mfoc/validation/2026-11-20-p12-at32f413.md) 软件构建和 Port 回放通过，实机待验收。 |
 | P13 | 发布包、文档、版本及交付核验 | P12 | G1—G8 全通过；干净环境消费发布包可复现 | 进行中。独立交付候选和接口收尾并行，正式交付依赖 P12 与其余门禁 |
 
 依赖允许 P02/P03 并行，也允许 P06/P07 在 P05 后分开推进；接线和实机回归按共同接口版本收敛。
@@ -317,7 +317,7 @@ flowchart TB
 
 <a id="p00-progress"></a>
 
-**2026-11-13 进度核对。** G431 的构建配置、Port 寄存器模拟、编码器逐拍回放和已知的实机验证边界都有记录。发布范围仍需列明第二块实际功率板及其试验条件，汇总全库支持矩阵，并冻结算法误差门限。按 11 月 19 日决定，四项辨识在首轮台架测量后确定发布精度与重复性门限。现有 AT32 构建目标是候选，第二块板尚未定型。[G431 迁移基线](../../mfoc/docs/validation/2026-11-10-port-migration.md)
+**2026-11-13 进度核对。** G431 的构建配置、Port 寄存器模拟、编码器逐拍回放和已知的实机验证边界都有记录。发布范围仍需列明第二块实际功率板及其试验条件，汇总全库支持矩阵，并冻结算法误差门限。按 11 月 19 日决定，四项辨识在首轮台架测量后确定发布精度与重复性门限。现有 AT32 构建目标是候选，第二块板尚未定型。[G431 迁移基线](../mfoc/validation/2026-11-10-port-migration.md)
 
 **2026-11-20 板型确认。** 第二块实际功率板选用 AT-MOTOR-EVB V1.1，核心板为 AT32F413RCT7，使用现有 `TARGET_CHIP=at32f413`。板卡接线以随板原理图 `AT-MOTOR-EVB-V1.1_SCH.pdf` 和雅特力 `AT32F413_MC_Library_Project_V2.1.4` 中对应 V1.x 的硬件配置为依据。台架试验条件和实际采样/PWM 时序仍须核对。
 
@@ -349,7 +349,7 @@ flowchart TB
 
 **2026-11-12 验收记录**（基于 `4a8514e` 的 P02 改动）。原版本在仓库外编译辨识头时缺少 `perf_counter.h`。MFOC 在公共头 `mfoc_types.h` 定义进度返回类型 `mfoc_fsm_rt_t`。辨识模块管理自己的阶段推进，库构建清单已移除 MODUS 路径。主机消费者只用导出目录内的生产源码、自己的 Port 和标准库。
 
-辨识前台通过实例内的 `run_pt` 保存等待位置。独立构建使用 C11 PT，G431 通过 `MFOC_USE_PERFC_FSM=1` 使用原生 perfc PT。运行 `.\mfoc\tests\scripts\run_core_tests.ps1 -Tests motor_identification` 可回放 Rs、超时和取消重启；追加 `-Perfc` 可用 perfc 执行同一组断言。
+辨识前台通过实例内的 `run_pt` 保存等待位置。独立构建使用 C11 PT，G431 通过 `MFOC_USE_PERFC_FSM=1` 使用原生 perfc PT。运行 `.\mfoc\tests\scripts\run_core_tests.ps1 -Tests motor_identification` 可回放 Rs、超时和取消重启；追加 `-Perfc -PerfcInclude modus/lib/perf_counter` 可用 perfc 执行同一组断言。
 
 | 仓库外配置 | 运行结果 |
 | --- | --- |
@@ -362,7 +362,7 @@ flowchart TB
 
 - [x] 约定校准、PU 换算及物理量准备的所有者。对应 R2、R3、R4。
 
-整理 `mfoc/port/projects/g431_2804/board/mfoc_port.c` 及配置：硬件驱动获取原始值，Port 完成零偏、相序、极性与 PU 换算后提供控制量。板级绑定持有零偏、预计算增益和准备状态。重复的纯换算数学可以复用，但不预设新增 `sampling` 对象、目录或逐拍数据包装层。
+整理 `peripheral/stm32g431/mfoc/mfoc_port.c` 及配置：硬件驱动获取原始值，Port 完成零偏、相序、极性与 PU 换算后提供控制量。板级绑定持有零偏、预计算增益和准备状态。重复的纯换算数学可以复用，但不预设新增 `sampling` 对象、目录或逐拍数据包装层。
 
 物理量和 PU 换算只在边界发生，ADC 量程不等于运行电流限值，测量不被静默裁成 ±1 PU。校准在 Motor_Init 调用的 Port 准备过程中完成，明确采样数、终止和失败行为，不占用高频计算；需要异步准备的目标另行明确完成契约，不能未准备好却返回初始化成功。母线刷新率及有感位置处理由各自提供者落实，不要求所有量每拍重采或随数据附带时间。
 
@@ -370,7 +370,7 @@ flowchart TB
 
 <a id="p03-verification"></a>
 
-**2026-11-12 软件验收。** 在 `928e111` 上从仓库根目录运行 `.\mfoc\tests\scripts\run_port_tests.ps1`，FLOAT 与 FIXED 均通过。测试运行实际 G431 Port 实现，以主机寄存器模型提供 ADC 帧、PWM 状态和时钟。[实现](../../mfoc/port/projects/g431_2804/board/mfoc_port.c) · [验收用例](../../mfoc/tests/port/port_test.c)
+**2026-11-12 软件验收。** 在 `928e111` 上从仓库根目录运行 `.\tools\mfoc_tests\scripts\run_port_tests.ps1`，FLOAT 与 FIXED 均通过。测试运行实际 G431 Port 实现，以主机寄存器模型提供 ADC 帧、PWM 状态和时钟。[实现](../../peripheral/stm32g431/mfoc/mfoc_port.c) · [验收用例](../../tools/mfoc_tests/port/port_test.c)
 
 | 检查 | 验证结果 |
 | --- | --- |
@@ -384,15 +384,15 @@ flowchart TB
 
 - [ ] 当前应用迁移到新契约并保住实机基线。对应 R2、R3、R5。
 
-修改 `mfoc/port/projects/g431_2804/board/mfoc_port.c`、`mfoc/port/modus/mfoc_motor_irq.c`、`mfoc/port/projects/g431_2804/board/mfoc_motor_irq_binding.h`、`class/mfoc_app.c`。库外保留目标驱动与直接调用；Port 初始化组合公共换算配置与专用位置配置，调用驱动完成 AS5600 配置并初始化位置组件。位置实例由集成侧持有，port_position_run 与 port_position 绑定该同一实例，分别完成前台更新及高频结果输出；IRQ/波形仍归目标集成。原机械角诊断转接相应驱动/位置源诊断，不把新电角度接口当作机械角接口使用。沿用经整理的 Motor Init/Run/Step 编排，应用不额外调用一套位置调度，不复制控制算法。
+修改 `peripheral/stm32g431/mfoc/mfoc_port.c`、`peripheral/mfoc/mfoc_motor_irq.c`、`peripheral/stm32g431/mfoc/mfoc_motor_irq_binding.h`、`class/mfoc/mfoc_app.c`。库外保留目标驱动与直接调用；Port 初始化组合公共换算配置与专用位置配置，调用驱动完成 AS5600 配置并初始化位置组件。位置实例由集成侧持有，port_position_run 与 port_position 绑定该同一实例，分别完成前台更新及高频结果输出；IRQ/波形仍归目标集成。原机械角诊断转接相应驱动/位置源诊断，不把新电角度接口当作机械角接口使用。沿用经整理的 Motor Init/Run/Step 编排，应用不额外调用一套位置调度，不复制控制算法。
 
-修改 `mfoc/tests/port/port_test.c`、`mfoc/tests/motor/motor_irq_test.c`；新增 `mfoc/tests/port/port_contract_test.c`。
+修改 `tools/mfoc_tests/port/port_test.c`、`tools/mfoc_tests/motor/motor_irq_test.c`；新增 `tools/mfoc_tests/port/port_contract_test.c`。
 
 测试：启动接口使中性 duty 生效后才开门极，普通 PWM 接口只更新输出；ADC 数据与触发对应；duty 到比较值的换算、量化及更新方式；现有读写失败与关断行为；Break；停止保留采样触发；前台 I2C 不进入 ISR；64 位时钟在前台/ISR 的一致读取。板上核对 ADC 触发、计算和比较值生效点，不用单元测试代替时序测量，也不为验证加入生产路径逐拍校验层。
 
 <a id="p04-progress"></a>
 
-**2026-11-13 进度核对。** G431 已接入新 Port 与 IRQ 契约，FLOAT、FIXED 固件均已链接。寄存器模拟覆盖初始 duty 先于门极使能、正常运行时的 PWM 更新，以及停止后保留 ADC 触发。迁移后的台架记录仍缺 ADC 触发和电流采样、控制计算、CCR 写入到 PWM 实际生效的先后关系，以及电流极性和测量误差。P04 与 P05 均依赖 P02、P03，可并行推进。[Port 迁移及验证范围](../../mfoc/docs/validation/2026-11-10-port-migration.md)
+**2026-11-13 进度核对。** G431 已接入新 Port 与 IRQ 契约，FLOAT、FIXED 固件均已链接。寄存器模拟覆盖初始 duty 先于门极使能、正常运行时的 PWM 更新，以及停止后保留 ADC 触发。迁移后的台架记录仍缺 ADC 触发和电流采样、控制计算、CCR 写入到 PWM 实际生效的先后关系，以及电流极性和测量误差。P04 与 P05 均依赖 P02、P03，可并行推进。[Port 迁移及验证范围](../mfoc/validation/2026-11-10-port-migration.md)
 
 **2026-11-23 证据归并。** G431 最终 B 已用片内锁相见证、单拍脉冲和 KCL
 补齐采样及 PWM 生效的间接证据。180 电 Hz、V 相最大占空比 82.64% 的
@@ -420,7 +420,7 @@ G431 的 FLOAT/FIXED 固件均已在开启辨识的配置下链接。实际 HFI 
 **2026-11-23 证据归并。** G431 顶部装载的一拍延迟已接入 Motor 电压
 历史。单拍电压指纹、HFI 获取期和 Ld/Lq 末脉冲各有对应证据。通过
 软件回放与台架时序的路径按支持矩阵记录，HFI 锁定后跟踪仍待新电机
-验证。[候选 B 集成](../../mfoc/docs/validation/2026-11-22-p10-g431-b-integration.md)
+验证。[候选 B 集成](../mfoc/validation/2026-11-22-p10-g431-b-integration.md)
 
 ### P06 数值契约与精度
 
@@ -534,7 +534,7 @@ G431 Cortex-M4F、Clang 19.1.5、`-Os`，下表为 `mfoc_motor_Step` 从入口�
 
 纯对齐、Rs 直压和虚拟 dq 等待的执行指令数均持平。两种数值后端的 Step 局部栈帧均为 152 字节。POSITION 的 Feedback 静态指令为 46 → 47，栈帧为 56 字节。HFI 主反馈为 52 → 51，栈帧为 56 → 48 字节。默认关闭 HFI 的 G431 release 完整固件分别与该后端本批改前的 `.bin` 逐字节一致。另测 HFI 关闭、辨识开关两档的 18 种合法组合，覆盖 NONE、POSITION、SMO、Flux 和 FLOAT EKF，Motor、Feedback、Core 的指令字节和重定位目标均等价。
 
-**2026-11-15 HFI 主反馈获取期电压路径。** 本版保留零 dq 参考的电流闭环。使用 G431 应用的电流 PI 增益（`Kp = 0.472810`、`Ki·Ts = 0.070097`），向采样端口回放 `Id = +0.25 PU`、`Iq = 0`，初始角度与积分为零。首拍 HFI 请求 `Uα = +0.04 PU`，PWM 提交后由 duty 重建的 `Uα` 为 −0.095727（FLOAT）和 −0.095703（FIXED）。把 Id 改为 −0.25，分别得到 +0.175727 和 +0.175720。暂停电流 PI 时，两种电流方向都得到 +0.040000 和 +0.040009。现有闭环会抑制残余电流，也可能使本拍总电压与载波请求反向。[应用增益](../../class/mfoc_app.c) · [电压合成](../../mfoc/core/src/mfoc_core.c)
+**2026-11-15 HFI 主反馈获取期电压路径。** 本版保留零 dq 参考的电流闭环。使用 G431 应用的电流 PI 增益（`Kp = 0.472810`、`Ki·Ts = 0.070097`），向采样端口回放 `Id = +0.25 PU`、`Iq = 0`，初始角度与积分为零。首拍 HFI 请求 `Uα = +0.04 PU`，PWM 提交后由 duty 重建的 `Uα` 为 −0.095727（FLOAT）和 −0.095703（FIXED）。把 Id 改为 −0.25，分别得到 +0.175727 和 +0.175720。暂停电流 PI 时，两种电流方向都得到 +0.040000 和 +0.040009。现有闭环会抑制残余电流，也可能使本拍总电压与载波请求反向。[应用增益](../../class/mfoc/mfoc_app.c) · [电压合成](../../mfoc/core/src/mfoc_core.c)
 
 下表按 **FLOAT / FIXED** 列出 G431 Cortex-M4F 目标机器码从 `mfoc_motor_Step` 入口到返回的动态指令数，包含子调用。Clang 19.1.5、`-Os`、LUT，开启 HFI 主反馈、POSITION 和辨识，关闭 SMO 和极性脉冲。使用真实 Motor、Feedback、HFI、Core 与测试 Port。两种纯注入实现均为临时对比，沿用圆形限幅、SVPWM 和提交后的电压重建。稳态行对齐两边的 PI、HFI 和分频状态，参考选择函数保持内联。板上周期和目标电机的锁定成功率待测。
 
@@ -590,13 +590,13 @@ G431 release、Clang 19.1.5、Cortex-M4F、`-Os`。对比 P08 前工作区的 28
 
 ### P09 四组离线辨识
 
-**2026-11-22 G431 FIXED Rs 单因素台架对照。** 2.55 Ω、3.80 Ω 的磁链和惯量各做两次，八次均在升速阶段触发估算速度保护。3.80 Ω 的保护拍编码器为 4.4–31.1 电 rad/s，观测器为 222.5–329.7 电 rad/s。模型默认 Rs 未修改，旋转辨识继续定位低速有效性与块间角差误判。[Rs 单因素台架记录](../../mfoc/docs/validation/2026-11-22-p09-g431-rs-ab.md)
+**2026-11-22 G431 FIXED Rs 单因素台架对照。** 2.55 Ω、3.80 Ω 的磁链和惯量各做两次，八次均在升速阶段触发估算速度保护。3.80 Ω 的保护拍编码器为 4.4–31.1 电 rad/s，观测器为 222.5–329.7 电 rad/s。模型默认 Rs 未修改，旋转辨识继续定位低速有效性与块间角差误判。[Rs 单因素台架记录](../mfoc/validation/2026-11-22-p09-g431-rs-ab.md)
 
-**2026-11-22 P09 三项单变量复测。** 3.80 Ω 基准下，反电势门槛、同向超速确认和对齐后电流预保持候选均未通过旋转实机验收。2804 HFI 在安全限流下升至 0.12 PU 仍未锁定，转轴漂移限制物理凸极定性。8 对对称脉冲改善了 FLOAT/FIXED 的 Ld/Lq 重复性，保留独立候选供评审。默认发布固件保持 P10 基线，P09 继续开放。[三项复测与原始路径](../../mfoc/docs/validation/2026-11-22-p09-g431-candidates.md)
+**2026-11-22 P09 三项单变量复测。** 3.80 Ω 基准下，反电势门槛、同向超速确认和对齐后电流预保持候选均未通过旋转实机验收。2804 HFI 在安全限流下升至 0.12 PU 仍未锁定，转轴漂移限制物理凸极定性。8 对对称脉冲改善了 FLOAT/FIXED 的 Ld/Lq 重复性，保留独立候选供评审。默认发布固件保持 P10 基线，P09 继续开放。[三项复测与原始路径](../mfoc/validation/2026-11-22-p09-g431-candidates.md)
 
-**2026-11-22 P09 电感落地与旋转分项。** 8 对对称脉冲已接入 Motor，G431 FLOAT/FIXED 各轴完成 128 个实际施加区间。普通闭环目标指令及四份默认发布 HEX 保持基线。旋转辨识四次保护的角向变化中，三次以模型电压变化为主，一次以电感端点差为主。HFI 等固定转轴后复测。[落地与分项记录](../../mfoc/docs/validation/2026-11-22-p09-g431-candidates.md#4-8-对脉冲落地)
+**2026-11-22 P09 电感落地与旋转分项。** 8 对对称脉冲已接入 Motor，G431 FLOAT/FIXED 各轴完成 128 个实际施加区间。普通闭环目标指令及四份默认发布 HEX 保持基线。旋转辨识四次保护的角向变化中，三次以模型电压变化为主，一次以电感端点差为主。HFI 等固定转轴后复测。[落地与分项记录](../mfoc/validation/2026-11-22-p09-g431-candidates.md#4-8-对脉冲落地)
 
-**2026-11-23 P09 定稿与台架安排。** Motor 的 Ld/Lq 方案定为每轴 8 对正负脉冲。落地版本的绝对误差与多轮重复性仍按实机证据验收。G431 + 2804 的 HFI 冻结在未锁定、凸极证据不足的状态，停止本组合的 HFI 试验。后续以 AT32F413 和其他电机继续 HFI 验证，首版支持矩阵按实际结果评审。[定稿记录](../../mfoc/docs/validation/2026-11-22-p09-g431-candidates.md#7-电感定稿与-hfi-台架安排)
+**2026-11-23 P09 定稿与台架安排。** Motor 的 Ld/Lq 方案定为每轴 8 对正负脉冲。落地版本的绝对误差与多轮重复性仍按实机证据验收。G431 + 2804 的 HFI 冻结在未锁定、凸极证据不足的状态，停止本组合的 HFI 试验。后续以 AT32F413 和其他电机继续 HFI 验证，首版支持矩阵按实际结果评审。[定稿记录](../mfoc/validation/2026-11-22-p09-g431-candidates.md#7-电感定稿与-hfi-台架安排)
 
 按 2026-11-19 确认，本批统一交付四种无编码器操作的软件实现及回归。真实电机的精度与重复性根据台架实测评估，库中只保留实验成立、数值可求和运行保护所需的条件。[验证配置、测量结果与指令对照](../../mfoc/docs/validation/2026-11-19-p09-identification.md)
 
@@ -650,27 +650,27 @@ FLOAT、FIXED 均通过同实例 1 PU、2 PU 两轮辨识，各轮两档均采�
 #### G431 截止口径复评（2026-11-21）
 
 1. P04 先确认实际 ADC 触发、有效采样区间和整帧完成相位，再确认 PWM 生效点。现有 CCR1–3 直接生效，P10 首测按新旧占空比估算最早下降比较边沿。约 4.4–4.5 µs 是两轮最差拍在该口径下的筛查结果。保留原始记录，用实测核对受影响的边沿。
-2. 优先在 G431 对照构建中验证 CH1–3 预装载、TIM1 在底部一次统一更新。依据 RM0440 §29.3.5，中心对齐下启动前装载 `RCR=1`，自然更新应落在下溢。板上确认上电首次、停机后重启及稳态的实际相位、每周期一帧、三相同事件生效和采样期间的有效导通窗口。以顶部附近触发、ADC 标称转换链 3.58 µs 粗估，采样完成到底部约 21.5 µs，留 20% 后，完整响应的预算约 17.2 µs。正式数字以实测窗口为准。[STM32G4 RM0440 §29.3.5](https://www.st.com/resource/en/reference_manual/rm0440-stm32g4-series-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) · [原始首测与口径](../../mfoc/docs/validation/2026-11-20-p10-g431-timing.md)
+2. 优先在 G431 对照构建中验证 CH1–3 预装载、TIM1 在底部一次统一更新。依据 RM0440 §29.3.5，中心对齐下启动前装载 `RCR=1`，自然更新应落在下溢。板上确认上电首次、停机后重启及稳态的实际相位、每周期一帧、三相同事件生效和采样期间的有效导通窗口。以顶部附近触发、ADC 标称转换链 3.58 µs 粗估，采样完成到底部约 21.5 µs，留 20% 后，完整响应的预算约 17.2 µs。正式数字以实测窗口为准。[STM32G4 RM0440 §29.3.5](https://www.st.com/resource/en/reference_manual/rm0440-stm32g4-series-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) · [原始首测与口径](../mfoc/validation/2026-11-20-p10-g431-timing.md)
 3. 与 P05 同时回放采样区间电压。若顶部附近采样、底部换值，相邻两次采样之间会经过新旧两组 duty。核对 Feedback、HFI 和辨识接收到的模型电压，以及命令到 PWM 生效的固定延迟。选本周期底部或下周期顶部时，都检查电流阶跃和无感接管。生产路径新增计算量前先给出差额并确认。
 4. 相位和窗口确定后，再分测 ADC 转换、IRQ 响应、采样换算、Feedback、Core、PWM 写入及写入后到 ISR 退出。FLOAT、FIXED 覆盖发布的反馈后端，以及启动交接、限幅、速度环到期、SMO 测速窗、HFI 重算和辨识阶段的最重路径。热点以同一固件、同一时序的分段测量排序。原有 18.45 µs 是探针计时点到末次 PWM 写入的最大值，正式差距要按相同起止点复测。
 
-**2026-11-22 评审选定 G431 候选 B，淘汰 A。** G431 采用顶部附近采样、下一顶部自然 UEV 统一装载。端点实测中，FLOAT Flux 的 A 有 128,705 / 128,706 拍未达 20% 初筛，B 为 0 / 136,897；FIXED HFI 的最迟写入距候选 UEV 为 A −18.26 µs、B +6.45 µs。HFI 第八拍通过响应门槛的比例从 A 48.6% 到 B 82.0%，两组都未锁定。此后 A/B 指同相位 B 的软件基线与单项候选。[实机端点和热点数据](../../mfoc/docs/validation/2026-11-22-p10-g431-host-only.md)
+**2026-11-22 评审选定 G431 候选 B，淘汰 A。** G431 采用顶部附近采样、下一顶部自然 UEV 统一装载。端点实测中，FLOAT Flux 的 A 有 128,705 / 128,706 拍未达 20% 初筛，B 为 0 / 136,897；FIXED HFI 的最迟写入距候选 UEV 为 A −18.26 µs、B +6.45 µs。HFI 第八拍通过响应门槛的比例从 A 48.6% 到 B 82.0%，两组都未锁定。此后 A/B 指同相位 B 的软件基线与单项候选。[实机端点和热点数据](../mfoc/validation/2026-11-22-p10-g431-host-only.md)
 
 1. 用片内自然 UEV 捕获和单拍正反电压脉冲核对电流响应所在区间。用独立三相电流做 KCL 扫幅，按 V 相占空比和电角扇区记录峰值与覆盖。两项均属电学间接证据，取消本板的示波器取证。
 2. 按顺序对比旁路反馈裁剪或后移、热点目标单文件 `-O2`、FIXED HFI 第八拍拆分与去宽除法。每份候选只改变一处，保留 `-ffp-contract=off`、主 Flux 和速度 PI 的本拍语义。若之后矢量限幅成为峰值，再评估 Q30 比例并验证逐位等价。
-3. 落实 B 的 `u[k-2]` 电压对齐，单独检查 HFI 载波历史、Ld/Lq 的首末实际脉冲。最后在 G431 完整验证两项实时判据和发布矩阵，再推进 P12 第二板硬件验收。[三拍时序与模型](../../mfoc/docs/validation/2026-11-21-p10-g431-phase-design.md) · [P10 探针与覆盖矩阵](../../mfoc/docs/validation/p10-g431-probe-design.md)
+3. 落实 B 的 `u[k-2]` 电压对齐，单独检查 HFI 载波历史、Ld/Lq 的首末实际脉冲。最后在 G431 完整验证两项实时判据和发布矩阵，再推进 P12 第二板硬件验收。[三拍时序与模型](../mfoc/validation/2026-11-21-p10-g431-phase-design.md) · [P10 探针与覆盖矩阵](../mfoc/validation/p10-g431-probe-design.md)
 
-**2026-11-22 阶段 1 和阶段 2 的前两项已取数。** 单拍脉冲支持 B 的 `u[k-2]` 模型。KCL 扫描覆盖至 0.10 调制、V 相 58.66% duty，工程高调制区仍待验证。旁路裁剪使 FIXED HFI 获取期最慢写前省 4.56 µs，20% 初筛未达标从 1030 拍降至 0。11 个单文件 `-O2` 候选已上板，保留默认编译优化。[电学验证](../../mfoc/docs/validation/2026-11-22-p10-g431-electrical.md) · [热路径 A/B](../../mfoc/docs/validation/2026-11-22-p10-g431-hot-path.md)
+**2026-11-22 阶段 1 和阶段 2 的前两项已取数。** 单拍脉冲支持 B 的 `u[k-2]` 模型。KCL 扫描覆盖至 0.10 调制、V 相 58.66% duty，工程高调制区仍待验证。旁路裁剪使 FIXED HFI 获取期最慢写前省 4.56 µs，20% 初筛未达标从 1030 拍降至 0。11 个单文件 `-O2` 候选已上板，保留默认编译优化。[电学验证](../mfoc/validation/2026-11-22-p10-g431-electrical.md) · [热路径 A/B](../mfoc/validation/2026-11-22-p10-g431-hot-path.md)
 
-**2026-11-22 阶段 2 已合入。** 发布路径跳过未被控制或角度波形使用的物理位置外推。FIXED HFI 采用乘法比较和坐标共同移位，默认继续用 `-Os`。阶段 2.3 对照中，第八拍轴提取省掉三次宽除法，写前实测少 1470 tick（8.65 µs），尾标少 1216 tick（7.15 µs），Flash 多 48 B，IRQ 回放软件栈少 80 B。FLOAT HFI 单独实机写前 21.54 µs。[HFI 第八拍与 FLOAT 基线](../../mfoc/docs/validation/2026-11-22-p10-g431-hfi-axis.md)
+**2026-11-22 阶段 2 已合入。** 发布路径跳过未被控制或角度波形使用的物理位置外推。FIXED HFI 采用乘法比较和坐标共同移位，默认继续用 `-Os`。阶段 2.3 对照中，第八拍轴提取省掉三次宽除法，写前实测少 1470 tick（8.65 µs），尾标少 1216 tick（7.15 µs），Flash 多 48 B，IRQ 回放软件栈少 80 B。FLOAT HFI 单独实机写前 21.54 µs。[HFI 第八拍与 FLOAT 基线](../mfoc/validation/2026-11-22-p10-g431-hfi-axis.md)
 
-**2026-11-22 阶段 3 软件集成。** G431 默认使用顶部自然 UEV 和三相 CCR 预装载。Motor 以 `u[k-2]` 对齐实际结束的采样区间，HFI 按施加的载波相位解调，Ld/Lq 在首个实际脉冲开始取基线并累计八个完整区间。最终配置的 HFI 实机锁定诊断、高调制 KCL 和 P10 双判据矩阵待验证。[B 集成和回放](../../mfoc/docs/validation/2026-11-22-p10-g431-b-integration.md)
+**2026-11-22 阶段 3 软件集成。** G431 默认使用顶部自然 UEV 和三相 CCR 预装载。Motor 以 `u[k-2]` 对齐实际结束的采样区间，HFI 按施加的载波相位解调，Ld/Lq 在首个实际脉冲开始取基线并累计八个完整区间。最终配置的 HFI 实机锁定诊断、高调制 KCL 和 P10 双判据矩阵待验证。[B 集成和回放](../mfoc/validation/2026-11-22-p10-g431-b-integration.md)
 
-**2026-11-22 最终 B 实机验收仍在 P10。** 2804 的 FLOAT/FIXED HFI 均未锁定，双列 Di/Du 指向轴角一致性不足。FLOAT SMO 的完整 KCL 覆盖到调制 0.3791、V 相 82.64%。时序筛查通过已命中分支，最坏写入余量 4.01 µs、带尾声预算的退出余量 3.60 µs，20 次启停无误报。限幅及组合重拍、旋转辨识和电感重复性、实际异常退出上界仍待完成。[最终 B 台架记录](../../mfoc/docs/validation/2026-11-22-p10-g431-final-b-bench.md)
+**2026-11-22 最终 B 实机验收仍在 P10。** 2804 的 FLOAT/FIXED HFI 均未锁定，双列 Di/Du 指向轴角一致性不足。FLOAT SMO 的完整 KCL 覆盖到调制 0.3791、V 相 82.64%。时序筛查通过已命中分支，最坏写入余量 4.01 µs、带尾声预算的退出余量 3.60 µs，20 次启停无误报。限幅及组合重拍、旋转辨识和电感重复性、实际异常退出上界仍待完成。[最终 B 台架记录](../mfoc/validation/2026-11-22-p10-g431-final-b-bench.md)
 
-**2026-11-22 限幅组合拍复测。** FIXED 原调度去掉退出见证后末写仍为 7051 tick，超过 6705 tick。错峰单独使用仍超线。错峰、Core 单文件 `-O2` 和窄除法组合，在无见证固件留 309 tick 写入余量，在有见证固件留 224 tick 保守退出余量。候选相对原构建在所测普通 Core 拍增加 3 条指令，待确认代价及发布配置复测，P10 保持开放。[限幅组合拍验收](../../mfoc/docs/validation/2026-11-22-p10-g431-limit-gate.md)
+**2026-11-22 限幅组合拍复测。** FIXED 原调度去掉退出见证后末写仍为 7051 tick，超过 6705 tick。错峰单独使用仍超线。错峰、Core 单文件 `-O2` 和窄除法组合，在无见证固件留 309 tick 写入余量，在有见证固件留 224 tick 保守退出余量。候选相对原构建在所测普通 Core 拍增加 3 条指令，待确认代价及发布配置复测，P10 保持开放。[限幅组合拍验收](../mfoc/validation/2026-11-22-p10-g431-limit-gate.md)
 
-**2026-11-22 P10 实时性关单。** 用户接受普通拍增加的 3 条指令。三个改动限定在 G431 FIXED，发布速度分频相位由 Motor 接管时初始化。无退出见证版最迟写入 6399 tick，低于 6705 tick；软件挂起版全部 387,382 个实际退出见证配对，最慢 8397 tick，早于 8436 tick 保守线。2804 的 Rs 单因素试验和 HFI、辨识功能继续归 P09。[发布路径复测](../../mfoc/docs/validation/2026-11-22-p10-g431-limit-gate.md#发布路径复测与关单)
+**2026-11-22 P10 实时性关单。** 用户接受普通拍增加的 3 条指令。三个改动限定在 G431 FIXED，发布速度分频相位由 Motor 接管时初始化。无退出见证版最迟写入 6399 tick，低于 6705 tick；软件挂起版全部 387,382 个实际退出见证配对，最慢 8397 tick，早于 8436 tick 保守线。2804 的 Rs 单因素试验和 HFI、辨识功能继续归 P09。[发布路径复测](../mfoc/validation/2026-11-22-p10-g431-limit-gate.md#发布路径复测与关单)
 
 <a id="p10-g431-current-loop"></a>
 
@@ -693,7 +693,7 @@ FLOAT、FIXED 均通过同实例 1 PU、2 PU 两轮辨识，各轮两档均采�
 
 #### G431 三相 ADC 换算验收（2026-11-19）
 
-`mfoc_port_current` 的三相 ADC 与校准偏置改用有符号 32 位求差，沿用已有 14 位范围保证。FLOAT 每相由一条 `vcvt.f32.s32` 转为浮点再乘原增益。FIXED 每相保留有符号 64 位乘积，除以 32768 时仍向零截断。[采样实现](../../mfoc/port/projects/g431_2804/board/mfoc_port.c)
+`mfoc_port_current` 的三相 ADC 与校准偏置改用有符号 32 位求差，沿用已有 14 位范围保证。FLOAT 每相由一条 `vcvt.f32.s32` 转为浮点再乘原增益。FIXED 每相保留有符号 64 位乘积，除以 32768 时仍向零截断。[采样实现](../../peripheral/stm32g431/mfoc/mfoc_port.c)
 
 | G431 后端 | 函数体静态指令 | 成功帧路径指令 | 帧未就绪路径指令 | 未初始化路径指令 | 函数自身最大栈帧 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -702,7 +702,7 @@ FLOAT、FIXED 均通过同实例 1 PU、2 PU 两轮辨识，各轮两档均采�
 
 两版均用 G431 Makefile 的 release 参数、Clang 19.1.5、Cortex-M4F、`-Os -ffp-contract=off`。用 `llvm-objdump -dr --section=.text.mfoc_port_current` 数函数体指令并沿三个分支分别计数，栈帧取 `-fstack-usage` 输出。旧 FLOAT 成功路径的三次转换调用各计一条，未计入被调函数内部指令。完整 ISR 的周期与栈峰值仍待板测。
 
-主机回归用原 64 位求差公式作基准。偏置取两端，三个通道分别遍历全部 32,767 种差值，每组都测正反极性和五档增益（每 PU 对应 1、119、476、16384、1048576 个计数）。FLOAT 按位比较含负零，FIXED 按位比较含超出 32 位的中间乘积，两者均覆盖正负超 1 PU。未初始化或 ADC1 帧未就绪时，三相输出保持原值且帧未被确认；随后首个有效帧正常发布。[端口回归](../../mfoc/tests/port/port_test.c) · [运行脚本](../../mfoc/tests/scripts/run_port_tests.ps1)
+主机回归用原 64 位求差公式作基准。偏置取两端，三个通道分别遍历全部 32,767 种差值，每组都测正反极性和五档增益（每 PU 对应 1、119、476、16384、1048576 个计数）。FLOAT 按位比较含负零，FIXED 按位比较含超出 32 位的中间乘积，两者均覆盖正负超 1 PU。未初始化或 ADC1 帧未就绪时，三相输出保持原值且帧未被确认；随后首个有效帧正常发布。[端口回归](../../tools/mfoc_tests/port/port_test.c) · [运行脚本](../../tools/mfoc_tests/scripts/run_port_tests.ps1)
 
 FLOAT、FIXED 主机回归和 G431 release 固件构建均通过。两个 release 端口目标文件中，采样函数的指令及重定位与上表所用目标文件一致。[主回归脚本](../../mfoc/tests/scripts/run_tests.ps1)
 
@@ -726,13 +726,13 @@ PWM 写入前，`mfoc_core_Step` 在电流 PI 电压叠加注入后做圆形限�
 
 FLOAT、FIXED 各用新旧实现连续回放 65,536 拍，逐拍比较 PI 状态、限幅标记、dq 电压、调制、duty 和重建电压，全部逐位一致。FIXED 有 25,274 个限幅拍，10,274 次退出限幅。独立用例核对完全平方及两侧、最小半径和两轴同时取 INT32_MIN；重建覆盖全部 131,073 种 α 分子与四档母线（含 INT32_MAX）。Motor 回归检查上一拍电压的使用、PWM 提交失败后的历史失效及重启。G431 和 M0 的 FLOAT 两个函数指令与重定位均与原版一致。[限幅边界](../../mfoc/tests/core/core_test.c) · [重建穷举](../../mfoc/tests/math/math_test.c) · [区间回放](../../mfoc/tests/motor/voltage_interval_test.c)
 
-FLOAT、FIXED 主机回归、独立库回归、Arm 目标检查和 G431 两种 release 固件构建均通过。[主回归](../../mfoc/tests/scripts/run_tests.ps1) · [Arm 检查](../../mfoc/tests/scripts/check_arm.ps1)
+FLOAT、FIXED 主机回归、独立库回归、Arm 目标检查和 G431 两种 release 固件构建均通过。[主回归](../../mfoc/tests/scripts/run_tests.ps1) · [Arm 检查](../../tools/mfoc_tests/scripts/check_arm.ps1)
 
 <a id="p10-g431-position-waveform"></a>
 
 #### G431 编码器角与波形共用同拍读数（2026-11-19）
 
-FLOAT 角度波形使用 Feedback 在当前 ADC 帧调用 `mfoc_port_position` 时取得的 BAM32 电角和有效状态。缓存属于 G431 的采样中断，每个就绪帧结束时作废，波形停采、抽取跳过和缓冲区满也一样。纯对齐、辨识等跳过 Feedback 的拍，只有实际采集时才读编码器，并将缺少同拍来源的观测角和角差标为无效。无 ADC 帧不推进角度波形。SMO 主反馈仍使用 SMO 控制角。[G431 位置入口](../../mfoc/port/projects/g431_2804/board/mfoc_port.c) · [波形](../../class/mfoc_debug.c) · [采样 IRQ](../../mfoc/port/modus/mfoc_motor_irq.c)
+FLOAT 角度波形使用 Feedback 在当前 ADC 帧调用 `mfoc_port_position` 时取得的 BAM32 电角和有效状态。缓存属于 G431 的采样中断，每个就绪帧结束时作废，波形停采、抽取跳过和缓冲区满也一样。纯对齐、辨识等跳过 Feedback 的拍，只有实际采集时才读编码器，并将缺少同拍来源的观测角和角差标为无效。无 ADC 帧不推进角度波形。SMO 主反馈仍使用 SMO 控制角。[G431 位置入口](../../peripheral/stm32g431/mfoc/mfoc_port.c) · [波形](../../class/mfoc/mfoc_debug.c) · [采样 IRQ](../../peripheral/mfoc/mfoc_motor_irq.c)
 
 用 Makefile 和 Clang 19.1.5 `-Os` 构建前后两套 G431 固件。下表用 Cortex-M4 指令模拟从 `mfoc_motor_IRQHandler` 入口执行至返回，“写 PWM”计至最后一次写入 TIM1 比较寄存器（含该指令）。模拟 ADC 就绪和 SysTick 寄存器，执行固件自己的时钟、编码器、SMO、PWM 和波形代码。普通拍为 SMO 有效、测速窗未更新的代表输入。栈为该路径入口 SP 至最低 SP 的差，不含硬件异常入栈和抢占。指令数用于同输入前后比较，板上周期待测。
 
@@ -749,7 +749,7 @@ FLOAT 角度波形使用 Feedback 在当前 ADC 帧调用 `mfoc_port_position` �
 
 G431 默认以 20 kHz 运行电流环、10 kHz 采集波形。上述普通输入连续两拍合计少 103 条指令，写 PWM 前每拍多 7 条。FLOAT 角度波形固件增加 96 B Flash、8 B 静态 RAM。这些调试开销已确认接受。编译关闭波形时，FLOAT、FIXED 的 release 固件各自与改前的 `.bin` 逐字节相同。另比较了三个 debug-rel 配置，FIXED、FLOAT 只采 HFI Di/Du、FLOAT 关闭物理位置反馈，前后固件也分别逐字节相同。
 
-主机回归用真实 G431 Port、Encoder、Feedback 与波形回调覆盖了正转、反转、超时边界与恢复：读时恰好到超时阈值仍有效，波形晚一个 tick 依然使用原角；读时已过期，即使采集前发布了新位置，本拍仍无效。跳采后进入对齐只读一次。G431 默认 SMO 固件回放中，控制时刻编码器为 0.438900 电圈，晚读为 0.439600 电圈，SMO 角为 0；改后波形显示 0.438900，角差为 −0.438900 电圈。FLOAT、FIXED 主机、波形配置、独立库、Flux/EKF 和 Arm 目标检查通过。[G431 用例](../../mfoc/tests/port/port_test.c) · [波形用例](../../mfoc/tests/debug/debug_waveform_test.c)
+主机回归用真实 G431 Port、Encoder、Feedback 与波形回调覆盖了正转、反转、超时边界与恢复：读时恰好到超时阈值仍有效，波形晚一个 tick 依然使用原角；读时已过期，即使采集前发布了新位置，本拍仍无效。跳采后进入对齐只读一次。G431 默认 SMO 固件回放中，控制时刻编码器为 0.438900 电圈，晚读为 0.439600 电圈，SMO 角为 0；改后波形显示 0.438900，角差为 −0.438900 电圈。FLOAT、FIXED 主机、波形配置、独立库、Flux/EKF 和 Arm 目标检查通过。[G431 用例](../../tools/mfoc_tests/port/port_test.c) · [波形用例](../../tools/mfoc_tests/debug/debug_waveform_test.c)
 
 <a id="p10-g431-bench"></a>
 
@@ -762,19 +762,19 @@ G431 默认以 20 kHz 运行电流环、10 kHz 采集波形。上述普通输入
 | Flux | 约 25 µs | 22.7 µs |
 | SMO | 29.4 µs | 26.6 µs |
 
-本轮记录未附原始轨迹、计时起止点或同条件的改前读数。G431 的 CCR1–3 直接生效，20 kHz 的 50 µs 是触发周期。测量应根据实际变化的比较值核对 PWM 边沿，并记录 ADC 触发至最后写入的保守上界。[计时固件和台架步骤](../../mfoc/docs/validation/2026-11-20-p10-g431-timing.md)
+本轮记录未附原始轨迹、计时起止点或同条件的改前读数。G431 的 CCR1–3 直接生效，20 kHz 的 50 µs 是触发周期。测量应根据实际变化的比较值核对 PWM 边沿，并记录 ADC 触发至最后写入的保守上界。[计时固件和台架步骤](../mfoc/validation/2026-11-20-p10-g431-timing.md)
 
 核对了以下几组每拍写入的数据。
 
 - SMO 每拍先清空输出，有反电势时又写入全部字段。试编了仅在两轴反电势同时为零时清空输出的写法。按 G431 Clang `-Os` 反汇编，FLOAT、FIXED 的普通拍和测速窗更新拍各少执行 4 条指令，零反电势拍持平。`mfoc_smo_Step` 的局部栈均为 32 B。相同改法在 Cortex-M0 FIXED 上使函数体从 412 B 增至 420 B，局部栈均为 56 B。已确认保留原实现，候选仅作记录。输出里的 `bemf` 占 4 B，是由两轴反电势计算的公开诊断值，当前板级控制和波形均未读取。[SMO](../../mfoc/position/src/mfoc_smo.c) · [输出用例](../../mfoc/tests/position/smo_test.c)
 - Flux 输出角对应当前采样，实例中的 PLL 角已推进到下一拍。也试编了仅在零磁链时清空输出的写法，FIXED 的 `mfoc_flux_Step` 静态函数体从 523 条增至 535 条，故保留现有实现。[Flux](../../mfoc/position/src/mfoc_flux.c)
-- Motor 的 `previous_core_output` 保存整份 Core 遥测，G431 的 FLOAT、FIXED 均占 44 B。板上波形只从中取 4 B 的 Iq，库用例还读取 dq 电压、占空比和限幅状态。`previous_voltage_ab` 记录成功提交 PWM 后重建的上一拍电压，辨识直压模式也会更新，此时 Core 遥测无效。两者有各自的有效标志。[Motor](../../mfoc/motor/include/mfoc_motor.h) · [调试读取](../../class/mfoc_debug.c) · [区间电压用例](../../mfoc/tests/motor/voltage_interval_test.c)
+- Motor 的 `previous_core_output` 保存整份 Core 遥测，G431 的 FLOAT、FIXED 均占 44 B。板上波形只从中取 4 B 的 Iq，库用例还读取 dq 电压、占空比和限幅状态。`previous_voltage_ab` 记录成功提交 PWM 后重建的上一拍电压，辨识直压模式也会更新，此时 Core 遥测无效。两者有各自的有效标志。[Motor](../../mfoc/motor/include/mfoc_motor.h) · [调试读取](../../class/mfoc/mfoc_debug.c) · [区间电压用例](../../mfoc/tests/motor/voltage_interval_test.c)
 
 ### P11 独立构建与系统回归
 
 - [x] 发布软件配置在独立消费环境中通过。对应 R1、R2、R4、R5、R8。
 
-修改 `mfoc/mfoc.mk`、测试脚本与 `mfoc/include/mfoc.h` 的公共入口；新增最小 `mfoc/examples/host_replay/`、芯片无关示例配置和 `mfoc/tests/scripts/check_standalone.ps1`。整理可选算法源码与配置，使用 C11 基础及必要的明示编译器扩展；库无堆分配要求，静态表允许存在，各编译单元必须共享一致裁剪配置。
+修改 `mfoc/mfoc.mk`、测试脚本与 `mfoc/include/mfoc.h` 的公共入口；新增最小 `mfoc/examples/host_sim/`、芯片无关示例配置和 `mfoc/tests/scripts/check_standalone.ps1`。整理可选算法源码与配置，使用 C11 基础及必要的明示编译器扩展；库无堆分配要求，静态表允许存在，各编译单元必须共享一致裁剪配置。
 
 导出一个只含库、公共配置、示例和必要许可证信息的临时目录；主机示例提供 fake/replay Port，实现声明的物理量与输出接口。在无 `../modus`、无厂商目录、无原工程应用对象的环境编译、完整链接并运行，不能以原仓库 include 路径兜底。允许使用有明确清单的标准 C 内存/数学函数及编译器运行库，独立链接示例须提供对应设置。原工程 Make 集成与独立消费共用同一源码。是否增加 CMake 不作为发布必要条件，提供可靠源码清单和可运行构建示例即可。
 
@@ -788,20 +788,20 @@ G431 默认以 20 kHz 运行电流环、10 kHz 采集波形。上述普通输入
 
 - [ ] 在第二款芯片实施新适配，并完成最终发布配置的实机矩阵。对应 R2、R3、R5、R7、R8。
 
-在 `peripheral/at32f413/` 和 `target/at32f413/` 接入 AT-MOTOR-EVB V1.1。复用 ADC、PWM 和系统驱动，在 `mfoc/port/projects/f413_5562/board/` 提供 Port。新增该目标的 Port 契约测试及 `mfoc/docs/validation/` 下记录。若板级适配遇到算法接口缺口，回到对应工作包解决。
+在 `peripheral/at32f413/` 和 `target/at32f413/` 接入 AT-MOTOR-EVB V1.1。复用 ADC、PWM 和系统驱动，在 `peripheral/at32f413/mfoc/` 提供 Port。新增该目标的 Port 契约测试及 `mfoc/docs/validation/` 下记录。若板级适配遇到算法接口缺口，回到对应工作包解决。
 
 第二芯片至少验证 FIXED 基础闭环、启停/故障、采样/PWM 区间以及一种有效反馈路径；每款板明确公布可运行功能与频率。G431 参考板完成首版全部必做功能，包括 HFI 与四组辨识。算法级 FLOAT/FIXED 回归覆盖四组辨识；发布矩阵中额外声称实机支持的组合必须补对应板上记录。
 
 验收包含实际控制周期、资源、温升/负载试验条件、方向/极性、启动重复性、观测器交接、异常关断和长时间运行；量化目标使用 P00 预先冻结值。保留 MCU/板型、时钟、工具链、优化选项、库版本、配置、波形/计时和参考测量。第二板未完成时 G6 保持未通过。
 
-**2026-11-22 并行软件已回放。** AT32 可选 Hall 已改为边沿捕获；两板 Break 恢复策略已写入公共契约。双板运行期母线候选默认关闭，启用时的每拍成本和故障路径已单列，生产启用待时序证据和开销确认。AT32 实机另约。[P12 板级实现与回放](../../mfoc/docs/validation/p12-port-review-design.md) · [最重拍碰撞数据](../../mfoc/docs/validation/2026-11-22-p12-runtime-bus-replay.md)
+**2026-11-22 并行软件已回放。** AT32 可选 Hall 已改为边沿捕获；两板 Break 恢复策略已写入公共契约。双板运行期母线候选默认关闭，启用时的每拍成本和故障路径已单列，生产启用待时序证据和开销确认。AT32 实机另约。[P12 板级实现与回放](../mfoc/validation/p12-port-review-design.md) · [最重拍碰撞数据](../mfoc/validation/2026-11-22-p12-runtime-bus-replay.md)
 
 **2026-11-23 启动最终候选准备。** AT32 的首个实机组合为 24 V 下的
 BLDC5562D048 和 FIXED Hall。依次核对接线、扇区表与电角零点、低速闭环、
 采样与 PWM 相位、限幅、Break 和重启。G431 用最终候选与最终 B 证据
 对照。实机确认与接口、独立交付的准备可并行。发布判定仍使用 G1～G8。
 [支持矩阵](../../mfoc/docs/support-matrix.md) ·
-[AT32 台架流程](../../mfoc/docs/validation/2026-11-20-p12-at32f413.md#24-v-hall-最终实机验收)
+[AT32 台架流程](../mfoc/validation/2026-11-20-p12-at32f413.md#24-v-hall-最终实机验收)
 
 ### P13 发布交付
 
@@ -843,8 +843,8 @@ BSS 持平，Flash 增加 48～68 B。全开 M4F FLOAT 的 Motor Init 峰值从
 **软件候选证据。** G431 已复跑最终 B 的片内相位、Break、运行期母线
 拒绝和退出见证逻辑；AT32 已用链接 ELF 复跑 24 V Hall 开桥、采样
 IRQ、Break 联锁与显式重启。Hall 输入和模拟寄存器来自测试，板级电气
-与实际周期仍要实测。[AT32 回放](../../mfoc/docs/validation/2026-11-20-p12-at32f413.md) ·
-[G431 复验方式](../../mfoc/docs/validation/2026-11-22-p10-g431-limit-gate.md)
+与实际周期仍要实测。[AT32 回放](../mfoc/validation/2026-11-20-p12-at32f413.md) ·
+[G431 复验方式](../mfoc/validation/2026-11-22-p10-g431-limit-gate.md)
 
 **源码包复验。** 本地候选 `mfoc-v1-candidate-73f8fd50ddab.zip` 含
 107 个交付文件。包内容 SHA-256 为

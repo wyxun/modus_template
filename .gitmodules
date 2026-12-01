@@ -38,3 +38,6 @@
 	url = https://github.com/ArteryTek/AT32F415_Firmware_Library.git
 	ignore = untracked
 
+[submodule "mfoc"]
+	path = mfoc
+	url = https://github.com/wyxun/mfoc.git

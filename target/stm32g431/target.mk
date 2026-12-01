@@ -19,9 +19,41 @@ C_DEFS += -DMFOC_USE_PERFC_FSM=1
 # Numeric backend is selected once by the top-level MFOC_NUMERIC setting.
 C_DEFS += -DMFOC_TRIG_BACKEND=1
 
+MOTOR ?= 2804
+MFOC_MOTOR_CONFIG ?= src/motors/motor_$(MOTOR).h
+C_DEFS += -DMFOC_PROJECT_CONFIG="\"$(CURDIR)/target/stm32g431/mfoc_config.h\""
+
+STM32G431_EKF ?= 0
+ifeq ($(STM32G431_EKF),1)
+    MFOC_G431_FEEDBACK ?= ekf
+    ifneq ($(MFOC_G431_FEEDBACK),ekf)
+        $(error STM32G431_EKF=1 requires MFOC_G431_FEEDBACK=ekf)
+    endif
+else ifneq ($(STM32G431_EKF),0)
+    $(error STM32G431_EKF must be 0 or 1)
+endif
+MFOC_G431_FEEDBACK ?= flux
+MFOC_G431_BACKEND_flux := FLUX
+MFOC_G431_BACKEND_smo := SMO
+MFOC_G431_BACKEND_hfi := HFI
+MFOC_G431_BACKEND_ekf := EKF
+MFOC_G431_BACKEND := $(MFOC_G431_BACKEND_$(MFOC_G431_FEEDBACK))
+ifeq ($(MFOC_G431_BACKEND),)
+    $(error MFOC_G431_FEEDBACK must be flux, smo, hfi or ekf)
+endif
+ifeq ($(MFOC_G431_FEEDBACK)/$(MFOC_NUMERIC),ekf/fixed)
+    $(error MFOC_G431_FEEDBACK=ekf requires MFOC_NUMERIC=float)
+endif
+C_DEFS += -DMFOC_FEEDBACK_BACKEND=MFOC_FEEDBACK_$(MFOC_G431_BACKEND) \
+    -DMFOC_FEEDBACK_ENABLE_$(MFOC_G431_BACKEND)=1
+ifneq ($(MFOC_G431_FEEDBACK),flux)
+    C_DEFS += -DMFOC_FEEDBACK_ENABLE_FLUX=0
+endif
+
 # TIM1 PWM and ADC sampling share the current-loop rate.
 STM32G431_CONTROL_HZ ?= 20000
 TARGET_CONFIG_SIGNATURE = -hz_$(STM32G431_CONTROL_HZ)
+TARGET_CONFIG_SIGNATURE += -feedback_$(MFOC_G431_FEEDBACK)
 C_DEFS += -DMFOC_MOTOR_RUN_FREQ_HZ=$(STM32G431_CONTROL_HZ)U \
     -DMFOC_PERFC_HZ=170000000U -DMFOC_CORE_M_MAX=0.55f
 
@@ -71,7 +103,7 @@ IT_C         = target/stm32g431/stm32g4xx_it.c
 
 
 # Chip-specific include paths
-TARGET_INCLUDES = -I$(HAL_INC) -Itarget/stm32g431 -I$(MFOC_PROJECT_BOARD)
+TARGET_INCLUDES = -I$(HAL_INC) -Itarget/stm32g431 -I$(MFOC_BOARD_DIR)
 
 # HAL sources (selective — only what's used by peripherals)
 HAL_SOURCES = \
@@ -116,9 +148,9 @@ LL_SOURCES = \
 CHIP_SOURCES = $(HAL_SOURCES) $(LL_SOURCES)
 
 include mfoc/mfoc.mk
-MFOC_TARGET_SOURCES = $(MFOC_ROOT)/port/modus/mfoc_motor_irq.c \
-    $(MFOC_PROJECT_BOARD)/mfoc_port.c $(MFOC_PROJECT_BOARD)/mfoc_pwm_phase.c
-CLASS_SOURCES = class/mfoc_app.c class/mfoc_debug.c
+MFOC_TARGET_SOURCES = peripheral/mfoc/mfoc_motor_irq.c \
+    $(MFOC_BOARD_DIR)/mfoc_port.c $(MFOC_BOARD_DIR)/mfoc_pwm_phase.c
+CLASS_SOURCES = class/mfoc/mfoc_app.c class/mfoc/mfoc_debug.c
 
 # 启用 MODUS 默认内置的 perf_counter 移植
 MODUS_USE_DEFAULT_PERFC_PORT = 1

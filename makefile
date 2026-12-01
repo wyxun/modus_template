@@ -37,15 +37,7 @@ TARGET = template
 TARGET_CHIP ?= stm32g431
 CLASS_SOURCES = class/template_class.c template_driver.c
 
-MFOC_DEFAULT_PROJECT_stm32g431 := g431_2804
-MFOC_DEFAULT_PROJECT_at32f413 := f413_5562
-MFOC_SELECTED_PROJECT := $(or $(strip $(MFOC_PROJECT)),$(MFOC_DEFAULT_PROJECT_$(TARGET_CHIP)))
-ifneq ($(MFOC_SELECTED_PROJECT),)
-MFOC_PROJECT_DIR := mfoc/port/projects/$(MFOC_SELECTED_PROJECT)
-MFOC_PROJECT_BOARD := $(MFOC_PROJECT_DIR)/board
-MFOC_PROJECT_MK := $(MFOC_PROJECT_DIR)/project.mk
-include $(MFOC_PROJECT_MK)
-endif
+MFOC_BOARD_DIR ?= peripheral/$(TARGET_CHIP)/mfoc
 include target/$(TARGET_CHIP)/target.mk
 
 # P12 comparison build. The production choice follows the overlap measurements.
@@ -55,7 +47,7 @@ ifeq ($(MFOC_RUNTIME_BUS),1)
         $(error Runtime bus monitoring needs a supported MFOC power board)
     endif
     C_DEFS += -DMFOC_RUNTIME_BUS=1
-    CLASS_SOURCES += class/mfoc_board_bus.c
+    MFOC_BUS_SOURCE = peripheral/mfoc/mfoc_board_bus.c
     TARGET_CONFIG_SIGNATURE += -runtime_bus
 else ifneq ($(MFOC_RUNTIME_BUS),0)
     $(error MFOC_RUNTIME_BUS must be 0 or 1)
@@ -184,8 +176,9 @@ else ifeq ($(MFOC_NUMERIC),fixed)
 else
     $(error MFOC_NUMERIC must be float or fixed)
 endif
-ifeq ($(MFOC_NUMERIC),float)
 ifneq ($(filter -DMFOC_APP_ENABLED=1,$(C_DEFS)),)
+    C_DEFS += -include class/mfoc/mfoc_waveform_config.h
+ifeq ($(MFOC_NUMERIC),float)
     C_DEFS += -DMWAVEFORM_PREPARE_SAMPLE=mfoc_debug_CaptureWaveform
 endif
 endif
@@ -206,7 +199,7 @@ C_SOURCES =                                                                     
     $(MFOC_TARGET_SOURCES)
 
 ifeq ($(MODUS_ENABLE),1)
-    C_SOURCES += $(CLASS_SOURCES)
+    C_SOURCES += $(CLASS_SOURCES) $(MFOC_BUS_SOURCE)
 endif
 
 ASM_SOURCES = $(STARTUP_S)
@@ -234,6 +227,7 @@ C_DEFS +=                                                                       
 C_INCLUDES =                                                                    \
     -I.                                                                         \
     -Isrc                                                                       \
+    -Imfoc                                                                      \
     -I$(CMSIS_CORE)                                                             \
     -I$(CMSIS_DEV)                                                              \
     $(TARGET_INCLUDES)                                                          \
@@ -244,9 +238,11 @@ C_INCLUDES =                                                                    
     -I$(LIB_PLOOC_DIR)                                                          \
     -I$(LIB_PERF_DIR)                                                           \
     -Iperipheral                                                                \
+    -Iperipheral/mfoc                                                           \
     -Iperipheral/$(TARGET_CHIP)                                                 \
     -Iperipheral/driver                                                         \
     -Iclass                                                                     \
+    -Iclass/mfoc                                                                \
     $(MFOC_INCLUDES)
 
 # ------------------------------------------------------------------------------
@@ -314,8 +310,7 @@ endif
 # Triggers recompile whenever target, flags, backend, or motor profile changes.
 # ------------------------------------------------------------------------------
 BUILD_CONFIG_SIGNATURE = target_$(TARGET_CHIP)-build_$(BUILD)-num_$(MFOC_NUMERIC)\
-                        -mod_$(MODUS_ENABLE)-project_$(MFOC_SELECTED_PROJECT)\
-                        $(TARGET_CONFIG_SIGNATURE)$(MFOC_PROJECT_CONFIG_SIGNATURE)
+                        -mod_$(MODUS_ENABLE)$(TARGET_CONFIG_SIGNATURE)
 ifneq ($(strip $(MFOC_O2_OBJECT)),)
     BUILD_CONFIG_SIGNATURE += -o2_$(MFOC_O2_OBJECT)
 endif
@@ -344,7 +339,7 @@ else
 endif
 
 $(OBJECTS): $(CONFIG_STAMP) makefile target/$(TARGET_CHIP)/target.mk \
-            $(MFOC_PROJECT_MK) $(wildcard config.local.mk)
+            $(wildcard config.local.mk)
 
 # Read dependency files only when their recorded source matches this build.
 # A moved source must rebuild its object even after an interrupted build.

@@ -1,5 +1,18 @@
 # MODUS Bare-Metal Template
 
+`mfoc/` 通过 Git 子模块固定独立算法库的版本。在现有克隆中运行
+`git submodule update --init --recursive` 获取工程依赖。MODUS 接入示例位于
+[`class/mfoc/`](class/mfoc/)，裸机接入示例见库内的
+[`mfoc/port/template/`](mfoc/port/template/)。
+
+MFOC 的电机参数位于 `src/motors/`，板级整定位于
+`target/<chip>/mfoc_config.h`，板级适配位于 `peripheral/<chip>/mfoc/`。
+两块板共用的采样中断入口、母线电压交接与开桥联锁位于 `peripheral/mfoc/`。
+G431 默认选 2804 和 Flux，F413 默认选 5562、24 V 和 Hall。
+可用 `MOTOR=...` 选择电机参数头，用 `MFOC_G431_FEEDBACK=...`
+选择 G431 反馈。更换电机后应重新核对基值、整定和位置校准。
+宿主集成测试运行 `pwsh -File tools/mfoc_tests/run_integration_tests.ps1`。
+
 本工程是一个面向 ARM Cortex-M（当前支持 STM32G431 与 AT32F421，支持多芯片无缝扩展）的纯裸机抽象开发模板。
 
 此外，本模板采用 **Git Submodule (子模块)** 机制来统一管理第三方依赖（包括 CMSIS 核心库、厂家芯片库代码、以及 MODUS 框架本身）。这也是目前业界的主流演进趋势：**后续所有原厂固件库和第三方组件都直接通过 Git 仓库的形式被项目引用和同步更新**，告别手工复制粘贴代码。
@@ -41,7 +54,7 @@
   - 包含主入口 `main.c` 以及各种高阶的抽象控制逻辑。
   - **开发禁令**：在这个层级**绝对禁止**包含诸如 `at32f421.h`、`stm32xxx.h` 这类厂商专有库，也**禁止**直接调用 `gpio_bits_write` 这类特有底层函数！
   - 业务逻辑初始化只需调用 `peripheral_Init()`；外设交互通过目标芯片提供的 `mdi/instance.h`
-    资源 token 和 `MDI_*` 宏完成。FOC 业务只依赖 `foc_port.h`。
+    资源 token 和 `MDI_*` 宏完成。`class/mfoc/` 演示 Motor 的前台服务、命令处理和波形采集。
 - **`build/`**：LLVM 工具链构建输出目录，生成最终的固件 (`.elf`, `.bin`, `.hex`)。
 - **`tools/mstudio/`**：MStudio 上位机调试工具（Windows 桌面应用），包含波形分析、Shell 终端、寄存器查看、变量监控、Map 分析等面板。
 
@@ -92,8 +105,8 @@
    寄存器、DMA 和外设能力。不要创建运行时设备编号、函数表或全局 `HW` 对象。
 2. 在 `port_sys.c` 中完成时钟、GPIO、外设和中断初始化；在 `mdi/service.c` 中实现
    `mdi_Service()`/`mdi_Clock()`，把 DMA 发布、均值滤波和周期维护放在服务层。
-3. 应用只包含 `mdi/instance.h`，直接使用对应的 `MDI_*` 宏。FOC 应用只包含 `foc_port.h`，
-   芯片差异由目标目录下的 `foc_port.h` 和适配器处理。
+3. 通过 `mdi/instance.h` 使用对应的 `MDI_*` 宏。MFOC 使用独立库的 `mfoc_port.h` 约定，
+   由 `peripheral/<chip>/mfoc/` 将采样、PWM 和位置输入映射到板上资源。
 
 ### 步骤 2：上层应用业务逻辑与模块化 (Application Logic & Modularization)
 

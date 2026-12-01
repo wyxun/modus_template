@@ -13,12 +13,25 @@ C_DEFS += -DAT32F413RCT7 -DUSE_STDPERIPH_DRIVER                                \
 
 # The second board validates the FIXED control path by default.
 MFOC_NUMERIC ?= fixed
+MOTOR ?= 5562
+MFOC_MOTOR_CONFIG ?= src/motors/motor_$(MOTOR).h
+MFOC_TARGET_CONFIG ?= target/at32f413/mfoc_config.h
+ifneq ($(strip $(MFOC_TARGET_CONFIG)),)
+    C_DEFS += -DMFOC_PROJECT_CONFIG="\"$(CURDIR)/$(MFOC_TARGET_CONFIG)\""
+    C_DEFS += -DMFOC_APP_5562_HALL=1
+endif
+ifeq ($(MFOC_RS_DIAGNOSTIC),1)
+    TARGET_EXTRA_SIGNATURE += -rs_diagnostic
+    C_DEFS += -DMFOC_IDENTIFICATION_ENABLE=1 -DMFOC_APP_RS_DIAGNOSTIC=1
+endif
 
 # TMR1 PWM and ADC sampling share the current-loop rate.
 AT32F413_CONTROL_HZ ?= 20000
-AT32F413_MFOC_HALL ?= 0
-AT32F413_BUS_VOLTAGE ?= 12
+AT32F413_MFOC_HALL ?= 1
+AT32F413_BUS_VOLTAGE ?= 24
+AT32F413_HALL_CONFIG_DIR ?= peripheral/at32f413/mfoc
 TARGET_CONFIG_SIGNATURE = -hall_$(AT32F413_MFOC_HALL)-hz_$(AT32F413_CONTROL_HZ)
+TARGET_CONFIG_SIGNATURE += -config_$(MFOC_TARGET_CONFIG)$(TARGET_EXTRA_SIGNATURE)
 ifeq ($(AT32F413_BUS_VOLTAGE),24)
     C_DEFS += -DAT32F413_BUS_NOMINAL_MV=24000U
     TARGET_CONFIG_SIGNATURE += -bus24
@@ -60,10 +73,11 @@ IT_C         = target/at32f413/at32f413_it.c
 
 
 # Chip-specific include paths
-TARGET_INCLUDES = -I$(DRV_INC) -Itarget/at32f413 -I$(MFOC_PROJECT_BOARD)
+TARGET_INCLUDES = -I$(DRV_INC) -Itarget/at32f413
 ifeq ($(AT32F413_MFOC_HALL),1)
     TARGET_INCLUDES += -I"$(AT32F413_HALL_CONFIG_DIR)"
 endif
+TARGET_INCLUDES += -I$(MFOC_BOARD_DIR)
 
 # ------------------------------------------------------------------
 # AT32F413 peripheral driver selection
@@ -145,10 +159,10 @@ CHIP_SOURCES = $(DRV_SOURCES)
 
 include mfoc/mfoc.mk
 # Both ADC vectors use the same compile-time bound Motor IRQ body.
-MFOC_TARGET_SOURCES = $(MFOC_ROOT)/port/modus/mfoc_motor_irq.c \
-    $(MFOC_PROJECT_BOARD)/mfoc_port.c \
-    $(MFOC_PROJECT_BOARD)/mfoc_safety.c
-CLASS_SOURCES = class/mfoc_app.c class/mfoc_debug.c
+MFOC_TARGET_SOURCES = peripheral/mfoc/mfoc_motor_irq.c \
+    $(MFOC_BOARD_DIR)/mfoc_port.c \
+    $(MFOC_BOARD_DIR)/mfoc_safety.c
+CLASS_SOURCES = class/mfoc/mfoc_app.c class/mfoc/mfoc_debug.c
 
 # 启用 MODUS 默认内置的 perf_counter 移植
 MODUS_USE_DEFAULT_PERFC_PORT = 1

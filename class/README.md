@@ -1,5 +1,7 @@
 # Class / Driver 模板配置边界
 
+[`mfoc/`](mfoc/) 是 G431 和 AT32F413 共用的应用示例，可参考其中的 MODUS 对象注册、前台服务与角度波形采集。
+
 ## Class 与 Driver 的职责
 
 `template_class_t` 是 MODUS 注册对象和业务编排者：它保存 Class 自身状态，并按值拥有一个 `template_driver_t`。Class 初始化时接收配置并传给子 Driver；随后在 `Run()` 中推进前台流程、通过 Driver 状态快照读取状态，并把子模块错误收敛到 Class 的 `ERROR` 状态。具体产品可组合多个 Driver，或通过类型化接口调用算法模块；父 Class 负责决定何时调用子模块和如何处理结果。
