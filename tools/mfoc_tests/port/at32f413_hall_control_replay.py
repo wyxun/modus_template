@@ -5,6 +5,7 @@ The firmware owns initialization, gating, frame checks and fault handling.
 Modeled register transitions do not measure physical PWM timing or Hall wiring.
 """
 import argparse
+import re
 from struct import pack, unpack
 
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
@@ -112,7 +113,114 @@ class TopSampling:
         assert self.adc_flags & 4 and self.get(ADC + 4) & (1 << 7)
 
 
-def replay(image, numeric, measure=False):
+def replay_hall_shell(cpu, symbols, call, put, get, app):
+    """Execute the linked Motor shell callback, Hall IRQ and foreground."""
+    logs = []
+    line_addr = 0x20018000
+    trace = symbols['user_trace_output'] & ~1
+
+    def log_chunk(_cpu, _pc, _size, _data):
+        ptr = cpu.reg_read(UC_ARM_REG_R0)
+        logs.append(bytes(cpu.mem_read(ptr, 128)).split(b'\0', 1)[0])
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    cpu.hook_add(UC_HOOK_CODE, log_chunk, begin=trace, end=trace)
+    put(symbols['g_chGLogMask'], 0x1f)
+
+    def command(args):
+        logs.clear()
+        cpu.mem_write(line_addr, args.encode('ascii') + b'\0')
+        call('_mfoc_app_CmdMotor', line_addr)
+        assert not get(PWM + 0x44) & PWM_OUTPUT_ENABLE
+        return b''.join(logs).decode('ascii')
+
+    capture = HALL_TIMER + 0x34
+    flags = HALL_TIMER + 0x10
+
+    def read_capture(_cpu, _access, _address, _size, _value, _data):
+        put(flags, get(flags) & ~HALL_CAPTURE_FLAG)
+
+    cpu.hook_add(UC_HOOK_MEM_READ, read_capture, begin=capture, end=capture)
+    epoch = symbols['s_lSystemClockCounts']
+    edge_us = 65532
+    offset_ticks = 1 << 32  # Exercise both halves of the printed timestamp.
+
+    def pins(code):
+        put(GPIOB_IDT, BREAK_INACTIVE | ((code & 3) << 4) | (code >> 2))
+
+    def edge(code, poll=True):
+        nonlocal edge_us
+        delay_us = 12
+        ticks_per_us = CORE_HZ // 1_000_000
+        pins(code)
+        put(capture, edge_us & 0xffff)
+        put(HALL_TIMER + 0x24, (edge_us + delay_us) & 0xffff)
+        put(flags, HALL_CAPTURE_FLAG)
+        cpu.mem_write(epoch, pack('<Q', offset_ticks + edge_us * ticks_per_us))
+        call('TMR3_GLOBAL_IRQHandler')
+        if poll:
+            assert call('mfoc_app_Run', app) == 0
+        result = offset_ticks + (edge_us - delay_us) * ticks_per_us + 100000
+        edge_us += 5000
+        return result
+
+    # The actual app has initialized with raw code 0. It is readable even
+    # though the installed Hall table cannot seed normal feedback from it.
+    assert 'hall forward result=0' in command('hall forward')
+    assert 'hall capture active' in command('speed 0.1')
+    assert 'motor hall forward | reverse' in command('hall forward cancel')
+    assert 'seen_0_7=0x00000001' in command('hall report')
+    assert re.search(r'\b[0-9A-Fa-f]{16} 0\b', command('hall raw forward'))
+
+    pins(1)
+    order = (3, 2, 6, 4, 5, 1)
+    assert 'hall forward result=0' in command('hall forward')
+    expected = [edge(code) for code in order]
+    assert 'hall reverse result=0' in command('hall reverse')
+    for code in (5, 4, 6, 2, 3, 1):
+        edge(code)
+    report = command('hall report')
+    assert 'hall verified fwd=7 rev=7 missing_1_to_6=none jumps=0' in report, report
+    assert 'fwd=1,3,2,6,4,5 rev=1,5,4,6,2,3' in report
+    rows = re.findall(r'\b([0-9A-Fa-f]{16}) ([0-7])\b', command('hall raw forward'))
+    assert [int(code) for _, code in rows] == [1, *order], rows
+    assert [int(tick, 16) for tick, _ in rows[1:]] == expected, rows
+
+    assert 'hall forward result=0' in command('hall forward')
+    for code in order:
+        edge(code)
+    assert 'hall reverse result=0' in command('hall reverse')
+    for code in (5, 4, 6, 2, 3, 1):
+        edge(code)
+    for code in (5, 4, 6, 2, 3, 1, 5, 4, 6):
+        edge(code, poll=False)
+    report = command('hall report')
+    assert 'capture incomplete' in report and 'hall order' not in report, report
+
+    pins(1)
+    assert 'hall forward result=0' in command('hall forward')
+    edge(7)
+    edge(3)
+    report = command('hall report')
+    assert 'hall insufficient fwd=3 rev=0 missing_1_to_6=2456 jumps=1' in report
+    assert 'hall forward result=0' in command('hall forward')
+    for code in (2, 6, 4, 5, 1, 3, 2, 6, 4):
+        edge(code, poll=False)
+    assert 'capture incomplete' in command('hall report')
+
+    assert 'hall forward result=0' in command('hall forward')
+    for i in range(32):
+        edge(order[i % 6])
+    assert 'capture incomplete fwd=32' in command('hall report')
+    assert 'hall forward result=0' in command('hall forward')
+    assert 'hall cancelled' in command('hall cancel')
+    assert 'hall insufficient fwd=0 rev=0' in command('hall report')
+    assert 'motor align result=0' not in command('hall raw forward align')
+    print('Hall shell: boot with code 0, both directions, exact timestamps, '
+          'missing code, jump, capture/trace overflow and restart passed')
+
+
+def replay(image, numeric, measure=False, hall_check=False):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
     for base, size in ((0x08000000, 0x80000), (0x20000000, 0x20000),
@@ -175,7 +283,7 @@ def replay(image, numeric, measure=False):
     put(symbols['system_core_clock'], CORE_HZ)
     put(0xE000E014, 199999)  # SysTick at 1 kHz.
     put(0xE000E018, 99999)
-    put(GPIOB_IDT, BREAK_INACTIVE | HALL_H1)
+    put(GPIOB_IDT, BREAK_INACTIVE | (0 if hall_check else HALL_H1))
     put(0x40020000, 2)  # DMA1 regular-group transfer complete.
     put(symbols['g_ahwAt32AdcOrdinary'], 1536)  # 24 V.
     put(PWM + 0x2C, 5000)
@@ -206,6 +314,10 @@ def replay(image, numeric, measure=False):
     assert call('mfoc_app_Init', app, symbols['tMfocAppCfg']) == 0
     assert timer.adc_events >= 8
     assert not get(PWM + 0x44) & PWM_OUTPUT_ENABLE
+    if hall_check:
+        replay_hall_shell(cpu, symbols, call, put, get, app)
+        assert timer.gate_opens == 0
+        return
 
     port_base = image.fields['at32_mfoc_port_t']['voltage_base_millivolt']
     assert get(symbols['s_port'] + port_base) == 24000
@@ -406,6 +518,9 @@ if __name__ == '__main__':
     parser.add_argument('elf')
     parser.add_argument('--measure', action='store_true',
                         help='count instructions and software stack for selected complete ADC IRQs')
+    parser.add_argument('--hall-check', action='store_true',
+                        help='replay the gate-closed Hall shell on a commissioning build')
     args = parser.parse_args()
-    replay(Image(args.elf), args.numeric, args.measure)
-    print(f'AT32 {args.numeric}: natural top update, 24 V Hall control, restart and guards passed')
+    replay(Image(args.elf), args.numeric, args.measure, args.hall_check)
+    if not args.hall_check:
+        print(f'AT32 {args.numeric}: natural top update, 24 V Hall control, restart and guards passed')

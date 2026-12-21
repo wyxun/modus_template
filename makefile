@@ -200,6 +200,9 @@ C_SOURCES =                                                                     
 
 ifeq ($(MODUS_ENABLE),1)
     C_SOURCES += $(CLASS_SOURCES) $(MFOC_BUS_SOURCE)
+    ifneq ($(filter class/mfoc/mfoc_app.c,$(CLASS_SOURCES)),)
+        C_SOURCES += class/mfoc/mfoc_shell.c
+    endif
 endif
 
 ASM_SOURCES = $(STARTUP_S)
@@ -311,6 +314,9 @@ endif
 # ------------------------------------------------------------------------------
 BUILD_CONFIG_SIGNATURE = target_$(TARGET_CHIP)-build_$(BUILD)-num_$(MFOC_NUMERIC)\
                         -mod_$(MODUS_ENABLE)$(TARGET_CONFIG_SIGNATURE)
+ifeq ($(mfoc_comm_selected),1)
+    BUILD_CONFIG_SIGNATURE += -commissioning
+endif
 ifneq ($(strip $(MFOC_O2_OBJECT)),)
     BUILD_CONFIG_SIGNATURE += -o2_$(MFOC_O2_OBJECT)
 endif

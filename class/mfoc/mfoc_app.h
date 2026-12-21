@@ -37,12 +37,27 @@ typedef struct {
 } mfoc_app_isr_timing_t;
 #endif
 
+#if defined(MFOC_APP_5562_HALL) && MSHELL_ENABLE && MFOC_COMMISSIONING_ENABLE
+#define MFOC_APP_HALL_SAMPLES 32U
+typedef struct {
+    mfoc_tick_t tick[MFOC_APP_HALL_SAMPLES];
+    uint8_t code[MFOC_APP_HALL_SAMPLES];
+    uint8_t count;
+    bool incomplete;
+} mfoc_app_hall_pass_t;
+#endif
+
 /** @brief Application-owned Motor and initialization progress. */
 typedef struct {
     modus_base_t *ptBase;
     mfoc_motor_t motor;
     mfoc_app_state_t state;
     mfoc_result_t result;
+#if defined(MFOC_APP_5562_HALL) && MSHELL_ENABLE && MFOC_COMMISSIONING_ENABLE
+    mfoc_app_hall_pass_t hall_pass[2];
+    uint8_t hall_direction;
+    bool hall_capturing;
+#endif
 #if MFOC_ISR_MEASURE
     mfoc_app_isr_timing_t tIsrTiming;
 #endif

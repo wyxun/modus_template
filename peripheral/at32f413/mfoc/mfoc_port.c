@@ -13,6 +13,7 @@
 #if MFOC_FEEDBACK_ENABLE_POSITION
 #include <mfoc_hall_5562.h>
 #include "mfoc_hall.h"
+#include "mfoc_at32_hall_capture.h"
 #endif
 #include <limits.h>
 #include <stddef.h>
@@ -45,6 +46,9 @@ typedef struct {
     mfoc_scalar_t gain;
 #endif
     bool configured;
+#if defined(MFOC_APP_5562_HALL) && MSHELL_ENABLE && MFOC_COMMISSIONING_ENABLE
+    bool hall_capture;
+#endif
 } at32_mfoc_port_t;
 
 static at32_mfoc_port_t s_port = {0};
@@ -155,9 +159,63 @@ static mfoc_result_t _mfoc_port_HallSeed(mfoc_scalar_t base)
     return rc;
 }
 
+#if defined(MFOC_APP_5562_HALL) && MSHELL_ENABLE && MFOC_COMMISSIONING_ENABLE
+mfoc_result_t mfoc_at32_hall_capture_Begin(mfoc_comm_hall_sample_t *seed)
+{
+    if (!s_port.configured || s_port.hall_capture ||
+        MDI_PWM_IsEnabled(bridge)) {
+        return MFOC_RESULT_INVALID_STATE;
+    }
+    tmr_interrupt_enable(TMR3, TMR_C1_INT, FALSE);
+    s_edges.read = s_edges.write;
+    tmr_flag_clear(TMR3, HALL_CAPTURE_FLAGS);
+    *seed = (mfoc_comm_hall_sample_t){
+        .raw_code = (uint8_t)MDI_IO_Read(hall_inputs), .tick = mfoc_port_tick(),
+    };
+    s_port.hall_capture = true;
+    /* A transition during seeding cannot be paired reliably with the seed. */
+    const bool missed = (TMR3->ists & HALL_CAPTURE_FLAGS) != 0U;
+    s_hall_status = missed ? MFOC_RESULT_SAFETY : MFOC_RESULT_INVALID_STATE;
+    if (!missed) { tmr_interrupt_enable(TMR3, TMR_C1_INT, TRUE); }
+    return MFOC_RESULT_OK;
+}
+
+mfoc_result_t mfoc_at32_hall_capture_Read(mfoc_comm_hall_sample_t *sample,
+                                        bool *available)
+{
+    *available = false;
+    if (!s_port.hall_capture) { return MFOC_RESULT_INVALID_STATE; }
+    if (s_hall_status == MFOC_RESULT_SAFETY) { return MFOC_RESULT_IO; }
+    const uint8_t read = s_edges.read;
+    if (read == s_edges.write) { return MFOC_RESULT_OK; }
+    const uint8_t slot = read % HALL_QUEUE_SIZE;
+    *sample = (mfoc_comm_hall_sample_t){
+        .raw_code = s_edges.code[slot], .tick = s_edges.tick[slot],
+    };
+    s_edges.read = (uint8_t)(read + 1U);
+    *available = true;
+    return MFOC_RESULT_OK;
+}
+
+mfoc_result_t mfoc_at32_hall_capture_End(bool *complete)
+{
+    *complete = false;
+    if (!s_port.hall_capture) { return MFOC_RESULT_INVALID_STATE; }
+    tmr_interrupt_enable(TMR3, TMR_C1_INT, FALSE);
+    *complete = s_hall_status != MFOC_RESULT_SAFETY &&
+        s_edges.read == s_edges.write &&
+        (TMR3->ists & HALL_CAPTURE_FLAGS) == 0U;
+    s_port.hall_capture = false;
+    return _mfoc_port_HallSeed(s_hall_speed_base);
+}
+#endif
+
 /** @brief Publish queued transitions in capture order in the foreground. */
 mfoc_result_t mfoc_port_position_run(void)
 {
+#if defined(MFOC_APP_5562_HALL) && MSHELL_ENABLE && MFOC_COMMISSIONING_ENABLE
+    if (s_port.hall_capture) { return MFOC_RESULT_OK; }
+#endif
     /* Bound one foreground visit even if more edges arrive. */
     const uint8_t end = s_edges.write;
     while (s_hall_status == MFOC_RESULT_OK && s_edges.read != end) {
@@ -277,7 +335,13 @@ mfoc_result_t mfoc_port_init(const mfoc_port_cfg_t *cfg)
     if (rc != MFOC_RESULT_OK) { return rc; }
 #if MFOC_FEEDBACK_ENABLE_POSITION
     rc = _mfoc_port_HallSeed(cfg->electrical_speed_base_hz);
+#if defined(MFOC_APP_5562_HALL) && MSHELL_ENABLE && MFOC_COMMISSIONING_ENABLE
+    /* Raw wiring diagnostics must be reachable even with a bad boot code.
+     * PWM start still requires a fresh, valid Hall seed. */
+    if (rc != MFOC_RESULT_OK && rc != MFOC_RESULT_SAFETY) { return rc; }
+#else
     if (rc != MFOC_RESULT_OK) { return rc; }
+#endif
     s_hall_speed_base = cfg->electrical_speed_base_hz;
 #endif
     next.configured = true;
@@ -437,6 +501,9 @@ mfoc_result_t mfoc_port_pwm(const mfoc_uvw_t *duty)
 mfoc_result_t mfoc_port_pwm_start(const mfoc_uvw_t *initial_duty)
 {
     if (!s_port.configured) { return MFOC_RESULT_INVALID_STATE; }
+#if defined(MFOC_APP_5562_HALL) && MSHELL_ENABLE && MFOC_COMMISSIONING_ENABLE
+    if (s_port.hall_capture) { return MFOC_RESULT_INVALID_STATE; }
+#endif
 #if MFOC_RUNTIME_BUS
     mfoc_result_t bus_rc = fresh_bus_before_start();
     if (bus_rc != MFOC_RESULT_OK) { return bus_rc; }

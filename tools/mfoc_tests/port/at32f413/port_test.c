@@ -7,6 +7,9 @@
 #include "mfoc_port.h"
 #include "mfoc_safety.h"
 #include "mdi/instance.h"
+#if MFOC_COMMISSIONING_ENABLE
+#include "mfoc_at32_hall_capture.h"
+#endif
 #if MFOC_RUNTIME_BUS
 #include "mfoc_board_bus.h"
 #endif
@@ -187,7 +190,8 @@ static void check_hall_capture(const mfoc_uvw_t *duty)
         AT32_HALL_TICKS_PER_US;
     assert(mfoc_port_position(&angle, &speed) == MFOC_RESULT_OK);
     ++s_ticks;
-    assert(mfoc_port_position(&angle, &speed) == MFOC_RESULT_SAFETY);
+    assert(mfoc_port_position(&angle, &speed) == MFOC_RESULT_OK);
+    assert(speed == MFOC_ZERO);
     t += INT64_C(25000000); /* Multiple TMR3 and low Port tick wraps. */
     hall_edge(t, 50U, 3U);
     assert(mfoc_port_position_run() == MFOC_RESULT_OK);
@@ -251,12 +255,74 @@ static void check_hall_timeout(void)
     assert(mfoc_port_position(&angle, &speed) == MFOC_RESULT_OK);
     assert(angle.wBam32 == UINT32_C(0x15555555) && speed == MFOC_ZERO);
     ++s_ticks;
-    angle.wBam32 = 42U;
     speed = MFOC_ONE;
-    assert(mfoc_port_position(&angle, &speed) == MFOC_RESULT_SAFETY);
-    assert(angle.wBam32 == 42U && speed == MFOC_ONE);
+    assert(mfoc_port_position(&angle, &speed) == MFOC_RESULT_OK);
+    assert(angle.wBam32 == UINT32_C(0x15555555) && speed == MFOC_ZERO);
     s_manual_clock = false;
 }
+#if MFOC_COMMISSIONING_ENABLE
+/** @brief Replay raw Hall and ensure the diagnostic prevents an open bridge.
+ * @param duty A valid PWM startup frame. @return None. */
+static void check_raw_hall(const mfoc_uvw_t *duty)
+{
+    const uint8_t order[] = {1U, 3U, 2U, 6U, 4U, 5U};
+    mfoc_comm_hall_t hall = {0};
+    mfoc_comm_hall_sample_t sample = {0};
+    mfoc_comm_hall_report_t report = {0};
+    bool available = false, complete = false;
+    assert(mfoc_port_pwm_start(duty) == MFOC_RESULT_OK);
+    assert(mfoc_at32_hall_capture_Begin(&sample) == MFOC_RESULT_INVALID_STATE);
+    assert(mfoc_port_pwm_stop() == MFOC_RESULT_OK);
+    s_manual_clock = true;
+    int64_t t = s_ticks / AT32_HALL_TICKS_PER_US + 2000;
+    mfoc_comm_HallBegin(&hall);
+    for (unsigned dir = 0; dir < 2U; ++dir) {
+        mfoc_comm_HallStartPass(&hall, dir == 0U);
+        assert(mfoc_at32_hall_capture_Begin(&sample) == MFOC_RESULT_OK);
+        assert(sample.raw_code == 1U && !sample.has_elec_ref);
+        mfoc_comm_HallObserve(&hall, &sample);
+        assert(mfoc_port_pwm_start(duty) == MFOC_RESULT_INVALID_STATE);
+        assert(!s_gate && !s_irq);
+        for (unsigned i = 1; i <= 6U; ++i) {
+            t += 2000;
+            uint8_t code = order[(dir == 0U ? i : 6U - i) % 6U];
+            hall_edge(t, 7U, code);
+            assert(mfoc_port_position_run() == MFOC_RESULT_OK);
+            assert(mfoc_at32_hall_capture_Read(&sample, &available) ==
+                   MFOC_RESULT_OK && available);
+            assert(sample.raw_code == code && !sample.has_elec_ref);
+            assert(sample.tick == (mfoc_tick_t)t * AT32_HALL_TICKS_PER_US);
+            mfoc_comm_HallObserve(&hall, &sample);
+        }
+        assert(mfoc_at32_hall_capture_End(&complete) == MFOC_RESULT_OK);
+        assert(complete);
+    }
+    mfoc_comm_HallFinish(&hall, 0U, &report);
+    assert(report.sequence_verdict == MFOC_COMM_VERIFIED);
+    assert(report.missing_code_mask == 0x81U && report.jump_edges == 0U);
+    for (unsigned i = 0; i < 6U; ++i) { assert(report.raw_order[i] == order[i]); }
+
+    assert(mfoc_at32_hall_capture_Begin(&sample) == MFOC_RESULT_OK);
+    mfoc_comm_HallBegin(&hall);
+    mfoc_comm_HallObserve(&hall, &sample);
+    hall_edge(t += 2000, 5U, 7U);
+    assert(mfoc_at32_hall_capture_Read(&sample, &available) ==
+           MFOC_RESULT_OK && available && sample.raw_code == 7U);
+    mfoc_comm_HallObserve(&hall, &sample);
+    mfoc_comm_HallFinish(&hall, 0U, &report);
+    assert(report.sequence_verdict == MFOC_COMM_INSUFFICIENT);
+    assert(report.jump_edges == 1U && report.missing_code_mask == 0x7dU);
+    for (unsigned i = 0; i < 9U; ++i) {
+        hall_edge(t += 2000, 5U, order[i % 6U]);
+    }
+    assert(mfoc_at32_hall_capture_Read(&sample, &available) == MFOC_RESULT_IO);
+    assert(mfoc_at32_hall_capture_End(&complete) == MFOC_RESULT_OK);
+    assert(!complete && !s_gate);
+    assert(mfoc_port_pwm_start(duty) == MFOC_RESULT_OK);
+    assert(mfoc_port_pwm_stop() == MFOC_RESULT_OK);
+    s_manual_clock = false;
+}
+#endif
 #endif
 
 /** @brief Verify configuration, signed ADC scaling and gate interlocks.
@@ -415,6 +481,9 @@ int main(void)
 #if MFOC_FEEDBACK_ENABLE_POSITION
     check_hall_capture(&duty);
     check_hall_timeout();
+#if MFOC_COMMISSIONING_ENABLE
+    check_raw_hall(&duty);
+#endif
 #endif
     puts("AT32F413 Port voltage, current and gate contract passed");
     return 0;

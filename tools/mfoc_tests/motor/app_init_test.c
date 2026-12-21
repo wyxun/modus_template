@@ -5,6 +5,7 @@
  * @date 2026-10-21
  */
 #include "../../../class/mfoc/mfoc_app.c"
+#include "../../../class/mfoc/mfoc_shell.c"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
