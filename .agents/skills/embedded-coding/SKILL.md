@@ -164,11 +164,10 @@ description: Use when 编写、修改或审查本仓库 src/ class/ peripheral/ 
 
 ### L1.8 FOC 硬件边界（项目当前约定）
 
-- 电流/PWM 硬件契约使用直接语义 API：`foc_SampleCurrent()`（原始三相 ADC）、`foc_SetDuty()`（三相占空比）和 `foc_SampleDcBusRaw()`（原始母线 ADC）。目标 `foc_port.c` 直接调用类型化 MDI，编译期绑定、零运行时分派。
-- `motor_t` 不保存 ADC/PWM `ops/context`；Motor 热路径不经过函数指针、通用 `read/write/control`、转发函数、日志或阻塞总线。
-- 电流偏移校准、电流归一化和母线 ADC 标定/PU 归一化属于 Motor：`motor_t.tParams.wCurrentBaseMilliamp` 由 `FOC_CURRENT_BASE_MILLIAMP` 初始化；`motor_SampleDcBusPuIsr()` 用板级 ADC 标定和 Motor 电压基值输出母线 PU。App 只编排采样与算法，不重复做物理换算。
-- PWM 安全停机、Break 锁存与故障恢复属于非热路径安全生命周期，保留显式安全 API，直到单独设计安全能力接口；不得回流到电流环分派链。
-- 新增母线电压、过流输入等能力时，继续新增单位明确的直接 API。
+- 独立子模块 `mfoc/` 的硬件契约以 [mfoc_port.h](../../../mfoc/port/include/mfoc_port.h) 为准。目标 `peripheral/<chip>/mfoc/mfoc_port.c` 静态绑定硬件，`mfoc_motor_t` 不保存 ADC/PWM `ops/context`。热路径禁止运行时分派、日志和阻塞总线。
+- 在关桥、停机、控制 IRQ 尚未启用时调用 `mfoc_port_init()`。Port 根据电流、电压、电角速度基值和极对数准备反馈与校准，负责 ADC 格式、零偏、极性和比例换算。App 与 Motor 不重复归一化。
+- `mfoc_port_current()` 读取新完成的同步三相电流 I/Ibase，`mfoc_port_bus()` 无等待读取已发布的 Vdc/Vbase，均仅在成功时使用输出。启用位置反馈时，前台用 `mfoc_port_position_run()` 服务采样，ISR 用 `mfoc_port_position()` 读取电角 BAM32 和电角速度 PU。
+- `mfoc_port_pwm()` 仅提交 [0,1] 三相占空比，不开桥、不清故障。预装载延迟为 1 时，第 k 拍提交的占空比用于 [k+1,k+2)。`mfoc_port_pwm_start()` 先装载初值再开桥，活动故障阻止启动。`mfoc_port_pwm_stop()` 可重复关桥，保留 ADC 触发与故障锁存。
 
 ### L1.9 FOC 算法数值边界与可读性
 
@@ -186,15 +185,15 @@ description: Use when 编写、修改或审查本仓库 src/ class/ peripheral/ 
 
 ### L1.10 Motor / Position / SMO / Core 边界（硬规则）
 
-接口字段和本仓库拍关系详见 [FOC 模块架构](../foc-motor-control-methodology/references/foc-module-architecture.md) 第 7 节；修改这些模块时必须同时核对该契约。
+以独立 `mfoc/` 子模块中的 `motor/src/mfoc_motor.c`、`motor/src/mfoc_feedback.c`、`core/include/mfoc_core.h` 与 `port/include/mfoc_port.h` 为准。
 
-1. **职责单向**：Motor 管生命周期、ADC 归一化、运行参考及 PWM 提交；Position 管传感器/强拖/估计角度的选择、补偿与接管；当前单 SMO 由 Position 直接持有并调用，SMO、磁链观测器、EKF 等只计算模型。未来确需多算法模块时，按实际输入输出放在 ISR 编排同级，不在 Position 内预建 Observer 包装。Motor 不 include、调用或检查具体观测算法；算法不依赖 `motor.h`、App、端口、驱动、日志或启动状态。
-2. **最小数据接口**：初始化只传实际需要的电气模型及算法配置，安全更新时重算系数；Step 只传同步的标幺采样，返回角度、速度、有效性及有明确含义的质量证据。禁止传父对象指针、保留临时输入指针、从父对象取参数或新增未使用的通用槽。算法内部状态、增益、协方差、历史量不得成为 Motor 的控制依据。当前使用 `tSmoCfg` 和扁平 `foc_smo_output_t tEstimate`，不保留单算法的嵌套结果包装。
-3. **Core 输入输出契约**：Core 接收命令、当前 alpha-beta 电流、有效电角度及速度 pu；输出 dq 电流、调制度命令、占空比和自身限幅结果，不重复输出输入的 `tCurrentAlphaBeta`。输入输出是纯数据，Core 的 PI/积分/历史状态归 Core，Motor 不访问其内部成员。Core 不做采样、选择角度源、控制硬件或迁移 Motor 状态；错误返回由 Motor 收敛到安全状态。
-4. **拍与单位不可隐式改变**：采样快照必须明确 `i[k]`、控制区间模型电压 `u[k-1]` 及运行代次；当前 ISR 先 Prepare、取反馈、执行 Core，再直接推进 SMO，估计用于下一拍。禁止把本拍新算的电压配给本拍已采完的电流。请求电压、模型电压、实际施加电压和占空比不得混称；所有来源共用电流、电压、速度基值。
-5. **算法可替换，策略有归属**：当前 NONE/SMO 在编译期选择，未实现后端返回禁用/错误，不返回假成功。接管资格、启动超时、失效停机由 Position/Motor 处理；Position 通过本拍反馈 `eEvent` 发布瞬时事件，`motor_IsrControlStep()` 内消费，不锁存待取事件或提供 `TakeEvent` API；算法只报告自身估计有效性。SMO 的 BEMF 阈值不能直接套用到 EKF 协方差或磁链置信度；不同质量量必须明确类型、单位和消费者，再扩展接口，不能异义复用字段或下放到 Motor。
-6. **重复状态不保留**：Motor 原始 ADC 样本使用局部量，有效 Iq 上限统一保存在 `tLimits.qMaxIq`；Encoder 复用上一份已发布快照的角度、速度和 tick，不另存重复历史字段。安全所需的历史、运行代次、有效性及故障状态仍由所属实例维护。
-7. **边界验收是变更要求**：相关改动必须运行 `foc/tests/run_foc_module_boundary_test.ps1`、受影响模块测试及目标构建。源码守卫检查直接依赖和调用顺序；类型检查、逐拍对照、失效/复位和接管测试补足语义验证，不能以守卫通过代替数值或硬件验证。共享类型只能承载数据，不能经此引入算法或硬件依赖。
+1. **职责单向**：Motor 管生命周期、运行参考和 PWM 提交，Port 管硬件采样及归一化。Feedback 按编译配置调用位置源和估计算法。算法不依赖 App、硬件或启动策略。
+2. **最小数据接口**：初始化传入模型和配置，安全更新时重算相关系数。算法只接收所需的标幺采样，不保留临时输入指针。增益、协方差和历史量归算法实例。
+3. **Core 输入输出契约**：`mfoc_core_input_t` 提供 αβ 电流、dq 参考、电角度和注入电压。输出含 dq 电流与电压、调制量、占空比、母线快照和限幅结果。Core 不采样、不选角度源、不控制硬件或迁移 Motor 状态。
+4. **拍与单位不可隐式改变**：正常反馈路径中，`mfoc_motor_Step()` 将本拍电流与对应采样区间的历史模型电压传给 `mfoc_feedback_Step()`，再选择参考、执行 Core、提交 PWM。用输出占空比和同拍母线快照计算模型电压，按预装载延迟推进历史。不得将新命令配给已采完的电流。
+5. **算法可替换，策略有归属**：按实际启用的位置、SMO、Flux、EKF、HFI 路径核对反馈有效性。启动、接管、失效停机遵循 Feedback 与 Motor 的职责。不同算法的质量指标不得混用。
+6. **重复状态不保留**：运行历史、有效性和故障状态由所属实例维护。不得为跨层访问复制内部状态或增加机械访问器。
+7. **边界验收是变更要求**：运行受影响的 `mfoc/tests/` 模块测试、对应的 `tools/mfoc_tests/scripts/` 集成测试和目标构建。核对直接依赖、调用顺序、逐拍结果、失效与复位，不以静态检查代替数值或硬件验证。
 
 ## L2: 状态机
 
