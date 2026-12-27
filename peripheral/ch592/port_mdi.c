@@ -56,6 +56,7 @@ void ch592_usart_init(uint32_t baudrate)
     s_tUsart1Priv.chTXFlag = USART_TXFLAG_IDLE;
     s_tUsart1Priv.chRXFlag = USART_RXFLAG_IDLE;
     s_tUsart1Priv.chRXFinishTime = 0;
+    atomic_init(&s_tUsart1Priv.chRxLost, 0U);
 
     /* 4. 使能串口的中断触发（接收就绪与发送空闲、线路状态） */
     UART1_INTCfg(ENABLE, RB_IER_RECV_RDY | RB_IER_THR_EMPTY | RB_IER_LINE_STAT);
@@ -101,33 +102,88 @@ static int32_t ch592_stream_Write(void *pPriv, const uint8_t *pchData, uint32_t 
     return i;
 }
 
-static int32_t ch592_stream_Read(void *pPriv, uint8_t *pchBuf, uint32_t wLen)
+/**
+ * @brief Fetch one burst, dropping the snapshot on an RX fault.
+ * @param pPriv Port instance.
+ * @param pchBuf Foreground receive buffer.
+ * @param wLen Capacity in bytes.
+ * @return Trusted count or negative MDI status.
+ * @note The foreground owns the tail. New errors during discard stay set.
+ */
+static int32_t ch592_stream_Read(void *pPriv, uint8_t *pchBuf,
+                                 uint32_t wLen)
 {
     ch592_usart_priv_t *ptPriv = (ch592_usart_priv_t *)pPriv;
-    uint32_t i = 0;
-
-    if (!pchBuf || !ptPriv) return 0;
-
-    while (i < wLen) {
-        if (mringbuf_Read(&ptPriv->tRxQueue, &pchBuf[i]) == 1) {
-            i++;
-        } else {
-            break;
-        }
+    if (ptPriv == NULL || (wLen != 0U && pchBuf == NULL)) {
+        return MDI_STATUS_EINVAL;
     }
-
-    /* 当队列被读空时，重置接收状态（可选，用于保持状态机干净） */
-    if (mringbuf_GetUsed(&ptPriv->tRxQueue) == 0) {
-        ptPriv->chRXFlag = USART_RXFLAG_IDLE;
+    if (wLen == 0U) {
+        return 0;
     }
-
-    return i;
+    const uint16_t hwLimit = wLen > UINT16_MAX ? UINT16_MAX : (uint16_t)wLen;
+    const uint16_t hwRead = mringbuf_ReadBulk(
+        &ptPriv->tRxQueue, pchBuf, hwLimit);
+    if (atomic_exchange_explicit(&ptPriv->chRxLost, 0U,
+                                 memory_order_relaxed) != 0U) {
+        /* Discard the queued snapshot without touching the ISR's head. */
+        (void)mringbuf_ReadBulk(&ptPriv->tRxQueue, NULL, UINT16_MAX);
+        return MDI_STATUS_EIO;
+    }
+    return (int32_t)hwRead;
 }
 
 static int32_t ch592_stream_IsBusy(void *pPriv)
 {
     ch592_usart_priv_t *ptPriv = (ch592_usart_priv_t *)pPriv;
     return (ptPriv->chTXFlag == USART_TXFLAG_BUSY) ? 1 : 0;
+}
+
+/**
+ * @brief Discard a suspect UART FIFO snapshot before reporting a gap.
+ * @param ptPriv Port instance.
+ * @return None.
+ * @note Only the UART1 ISR consumes the hardware FIFO.
+ */
+static void _ch592_DropFifo(ch592_usart_priv_t *ptPriv)
+{
+    const uint8_t chPending = R8_UART1_RFC;
+    const uint8_t chCount = chPending > UART_FIFO_SIZE
+                          ? UART_FIFO_SIZE : chPending;
+    for (uint8_t chIndex = 0U; chIndex < chCount; ++chIndex) {
+        (void)UART1_RecvByte();
+    }
+    atomic_store_explicit(&ptPriv->chRxLost, 1U, memory_order_relaxed);
+}
+
+/**
+ * @brief Transfer one bounded FIFO snapshot.
+ * @param ptPriv Port instance.
+ * @return None.
+ * @note Reading LSR clears the error bits, including on a receive IRQ.
+ */
+static void _ch592_Receive(ch592_usart_priv_t *ptPriv)
+{
+    const uint8_t chErrors = RB_LSR_OVER_ERR | RB_LSR_PAR_ERR |
+                             RB_LSR_FRAME_ERR | RB_LSR_BREAK_ERR |
+                             RB_LSR_ERR_RX_FIFO;
+    const uint8_t chCount = R8_UART1_RFC;
+    if ((UART1_GetLinSTA() & chErrors) != 0U ||
+        chCount > UART_FIFO_SIZE) {
+        _ch592_DropFifo(ptPriv);
+        return;
+    }
+    for (uint8_t chIndex = 0U; chIndex < chCount; ++chIndex) {
+        const uint8_t chByte = UART1_RecvByte();
+        if (mringbuf_Write(&ptPriv->tRxQueue, chByte) == 0U) {
+            atomic_store_explicit(&ptPriv->chRxLost, 1U,
+                                  memory_order_relaxed);
+        }
+    }
+    if ((UART1_GetLinSTA() & chErrors) != 0U) {
+        _ch592_DropFifo(ptPriv);
+    }
+    ptPriv->chRXFinishTime = USART_DELAYTIME;
+    ptPriv->chRXFlag = USART_RXFLAG_BUSY;
 }
 
 void ch592_usart_irq_handler(ch592_usart_priv_t *ptPriv)
@@ -138,19 +194,15 @@ void ch592_usart_irq_handler(ch592_usart_priv_t *ptPriv)
     {
         case UART_II_LINE_STAT:
         {
-            UART1_GetLinSTA();
+            (void)UART1_GetLinSTA();
+            _ch592_DropFifo(ptPriv);
             break;
         }
 
         case UART_II_RECV_RDY:
         case UART_II_RECV_TOUT:
         {
-            while (R8_UART1_RFC) {
-                uint8_t ch = UART1_RecvByte();
-                mringbuf_Write(&ptPriv->tRxQueue, ch);
-            }
-            ptPriv->chRXFinishTime = USART_DELAYTIME;
-            ptPriv->chRXFlag       = USART_RXFLAG_BUSY;
+            _ch592_Receive(ptPriv);
             break;
         }
 

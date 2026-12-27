@@ -62,35 +62,44 @@
         return (mdi_tick_t)(NOW_FN)();                                          \
     }
 
-/** @brief Report unread receive data. @param uart Bound UART registers.
- * @return True when the receive buffer holds a byte.
+#define AT32_RX_CORRUPT (USART_FERR_FLAG | USART_NERR_FLAG | USART_PERR_FLAG)
+
+/** @brief Check for a valid unread byte.
+ * @param ptUart Bound UART registers.
+ * @return True if the pending byte can enter the RX queue.
  */
-MDI_INLINE bool mdi_at32_uart_RxReady(usart_type *uart)
+MDI_INLINE bool mdi_at32_uart_RxReady(const usart_type *ptUart)
 {
-    return (uart->sts & USART_RDBF_FLAG) != 0U;
+    return (ptUart->sts & (USART_RDBF_FLAG | AT32_RX_CORRUPT)) ==
+           USART_RDBF_FLAG;
 }
 
-/** @brief Consume a byte after reading STS. @param uart Bound UART registers.
+/** @brief Consume a byte after reading STS.
+ * @param ptUart Bound UART registers.
  * @return The received byte.
  */
-MDI_INLINE uint8_t mdi_at32_uart_RxRead(usart_type *uart)
+MDI_INLINE uint8_t mdi_at32_uart_RxRead(const usart_type *ptUart)
 {
-    return (uint8_t)uart->dt;
+    return (uint8_t)ptUart->dt;
 }
 
-/** @brief Detect and acknowledge a receive overrun.
- * @param uart Bound UART registers.
- * @return True when at least one byte was lost in hardware.
- * @note Reading STS then DT clears overrun. If a valid byte is pending,
- * the subsequent RxRead consumes it and acknowledges overrun together.
+/** @brief Detect overrun and discard corrupt receive data.
+ * @param ptUart Bound UART registers.
+ * @return True when data was lost or corrupt.
+ * @note STS then DT clears RX errors. On a pure overrun with valid data,
+ * RxRead acknowledges the error while consuming the pending byte.
  */
-MDI_INLINE bool mdi_at32_uart_RxLost(usart_type *uart)
+MDI_INLINE bool mdi_at32_uart_RxLost(const usart_type *ptUart)
 {
-    const uint32_t status = uart->sts;
-    if ((status & (USART_ROERR_FLAG | USART_RDBF_FLAG)) == USART_ROERR_FLAG) {
-        (void)uart->dt;
+    const uint32_t wStatus = ptUart->sts;
+    if ((wStatus & (USART_ROERR_FLAG | AT32_RX_CORRUPT)) == 0U) {
+        return false;
     }
-    return (status & USART_ROERR_FLAG) != 0U;
+    if ((wStatus & AT32_RX_CORRUPT) != 0U ||
+        (wStatus & USART_RDBF_FLAG) == 0U) {
+        (void)ptUart->dt;
+    }
+    return true;
 }
 
 /** @brief Report the enabled physical-completion event.

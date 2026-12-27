@@ -20,23 +20,38 @@ static modus_t s_tModus = { .ptAppFlash = NULL };
 #include <string.h>
 #include "mdebug/mshell.h"  // 引入 mshell_io_t 和 mshell_SetIO
 
-#if USERCONFIG_MSHELL_ON_SERIAL
-static unsigned s_uart_read(char *pchBuf, unsigned hwSize)
+#if USERCONFIG_MSHELL_ON_SERIAL && MSHELL_ENABLE
+static unsigned s_uart_read(char *pchBuf, unsigned wSize)
 {
 #if defined(MDI_MAIN_STREAM_RESOURCE)
+    static uint32_t s_wDiscard;
     uint32_t wRead = 0U;
-    mdi_status_t eStatus = MDI_STREAM_Read(
-        MDI_MAIN_STREAM_RESOURCE, (uint8_t *)pchBuf, (uint32_t)hwSize,
-        &wRead);
-    return (eStatus == MDI_OK || eStatus == MDI_OVERRUN) ?
-           (unsigned)wRead : 0U;
+    const unsigned wLimit = (s_wDiscard != 0U && s_wDiscard < wSize)
+                          ? s_wDiscard : wSize;
+    const mdi_status_t eResult = MDI_STREAM_Read(
+        MDI_MAIN_STREAM_RESOURCE, (uint8_t *)pchBuf, wLimit, &wRead);
+    if (eResult == MDI_OVERRUN) {
+        /* A queued newline may predate the loss. Drain this snapshot
+         * over successive polls before Shell looks for a new delimiter. */
+        s_wDiscard = MDI_STREAM_Available(MDI_MAIN_STREAM_RESOURCE);
+        return MSHELL_READ_LOST;
+    }
+    if (s_wDiscard != 0U) {
+        s_wDiscard -= wRead;
+        return 0U;
+    }
+    return eResult == MDI_OK ? wRead : 0U;
 #else
     if (HW.ptSerial == NULL) {
         return 0;
     }
     int32_t nRead = MDI_Stream_Read(
-        HW.ptSerial, (uint8_t *)pchBuf, (uint32_t)hwSize);
-    return nRead > 0 ? (unsigned)nRead : 0;
+        HW.ptSerial, (uint8_t *)pchBuf, wSize);
+    /* Legacy drivers discard their own untrusted RX snapshot. */
+    if (nRead == MDI_STATUS_EIO) {
+        return MSHELL_READ_LOST;
+    }
+    return nRead > 0 ? (unsigned)nRead : 0U;
 #endif
 }
 
@@ -47,7 +62,9 @@ static void s_uart_write(const char *pchBuf, unsigned hwSize)
     mdi_status_t eStatus = MDI_STREAM_Write(
         MDI_MAIN_STREAM_RESOURCE, (const uint8_t *)pchBuf,
         (uint32_t)hwSize, &wWritten);
-    if (eStatus != MDI_OK) { return; }
+    if (eStatus != MDI_OK) {
+        return;
+    }
 #else
     if (HW.ptSerial == NULL) {
         return;
@@ -72,7 +89,9 @@ void user_trace_output(const char *str)
         mdi_status_t eStatus = MDI_STREAM_Write(
             MDI_MAIN_STREAM_RESOURCE, (const uint8_t *)str,
             (uint32_t)strlen(str), &wWritten);
-        if (eStatus != MDI_OK) { return; }
+        if (eStatus != MDI_OK) {
+            return;
+        }
     }
 #else
     if (str && HW.ptSerial) {

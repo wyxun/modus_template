@@ -1,6 +1,7 @@
 #include "peripheral.h"
 #include "at32f421.h"
 #include "at32f421_usart.h"
+#include "port_mdi.h"
 
 /**
  * @brief 内部调用：AT32F421 系统时钟配置
@@ -80,6 +81,8 @@ static void usart1_init(void)
     gpio_pin_mux_config(GPIOA, GPIO_PINS_SOURCE9, GPIO_MUX_1);
     gpio_pin_mux_config(GPIOA, GPIO_PINS_SOURCE10, GPIO_MUX_1);
 
+    /* Publish both queues before the first possible UART IRQ. */
+    at32_usart1_init();
     nvic_irq_enable(USART1_IRQn, 1, 2);
 
     usart_init(USART1, 115200, USART_DATA_8BITS, USART_STOP_1_BIT);
@@ -88,17 +91,13 @@ static void usart1_init(void)
     usart_parity_selection_config(USART1, USART_PARITY_NONE);
     usart_hardware_flow_control_set(USART1, USART_HARDWARE_FLOW_NONE);
 
-    /* The reference setup: */
+    usart_flag_clear(USART1, USART_RDBF_FLAG);
     usart_interrupt_enable(USART1, USART_RDBF_INT, TRUE);
     usart_enable(USART1, TRUE);
 
     usart_flag_clear(USART1, USART_TDBE_FLAG);
     usart_flag_clear(USART1, USART_TDC_FLAG);
-    usart_flag_clear(USART1, USART_RDBF_FLAG);
     usart_interrupt_enable(USART1, USART_TDC_INT, TRUE);
-
-    extern void at32_usart1_init(void);
-    at32_usart1_init();
 }
 
 /**

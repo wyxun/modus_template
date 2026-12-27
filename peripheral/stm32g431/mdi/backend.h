@@ -20,26 +20,51 @@ extern g431_stream_state_t g_tG431Stream;
 extern uint8_t g_achG431StreamTx[G431_STREAM_BUFFER_SIZE];
 extern uint8_t g_achG431StreamRx[G431_STREAM_BUFFER_SIZE];
 
-MDI_INLINE bool mdi_g431_uart_RxReady(USART_TypeDef *ptUsart)
+#define G431_RX_CORRUPT (USART_ISR_FE | USART_ISR_NE | USART_ISR_PE)
+_Static_assert(USART_ISR_ORE == USART_ICR_ORECF &&
+               USART_ISR_FE == USART_ICR_FECF &&
+               USART_ISR_NE == USART_ICR_NECF &&
+               USART_ISR_PE == USART_ICR_PECF,
+               "USART RX error and clear bits must match");
+
+/** @brief Check for a valid unread byte.
+ * @param ptUsart Bound UART registers.
+ * @return True if the pending byte can enter the RX queue.
+ */
+MDI_INLINE bool mdi_g431_uart_RxReady(const USART_TypeDef *ptUsart)
 {
-    return (ptUsart->ISR & USART_ISR_RXNE_RXFNE) != 0U;
+    return (ptUsart->ISR & (USART_ISR_RXNE_RXFNE | G431_RX_CORRUPT)) ==
+           USART_ISR_RXNE_RXFNE;
 }
 
-MDI_INLINE uint8_t mdi_g431_uart_RxRead(USART_TypeDef *ptUsart)
+/** @brief Consume the pending byte.
+ * @param ptUsart Bound UART registers.
+ * @return The received byte.
+ */
+MDI_INLINE uint8_t mdi_g431_uart_RxRead(const USART_TypeDef *ptUsart)
 {
     return (uint8_t)ptUsart->RDR;
 }
 
-/** @brief Acknowledge hardware RX loss. @param ptUsart UART registers.
- * @return True if the receiver overran before this interrupt.
+/** @brief Acknowledge overrun and discard corrupt receive data.
+ * @param ptUsart Bound UART registers.
+ * @return True when data was lost or corrupt.
+ * @note Clear only sampled errors before freeing RDR for the next byte.
+ * A pure overrun leaves the pending byte available to RxRead.
  */
 MDI_INLINE bool mdi_g431_uart_RxLost(USART_TypeDef *ptUsart)
 {
-    bool bLost = (ptUsart->ISR & USART_ISR_ORE) != 0U;
-    if (bLost) {
-        ptUsart->ICR = USART_ICR_ORECF;
+    const uint32_t wStatus = ptUsart->ISR;
+    const uint32_t wErrors = wStatus & (USART_ISR_ORE | G431_RX_CORRUPT);
+    if (wErrors == 0U) {
+        return false;
     }
-    return bLost;
+    ptUsart->ICR = wErrors;
+    if ((wStatus & G431_RX_CORRUPT) != 0U &&
+        (wStatus & USART_ISR_RXNE_RXFNE) != 0U) {
+        (void)ptUsart->RDR;
+    }
+    return true;
 }
 
 MDI_INLINE bool mdi_g431_uart_TxComplete(USART_TypeDef *ptUsart)

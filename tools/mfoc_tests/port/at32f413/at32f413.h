@@ -72,6 +72,9 @@ extern test_gpio_t test_gpio;
 
 #define USART_RDBF_FLAG UINT32_C(0x20)
 #define USART_ROERR_FLAG UINT32_C(0x08)
+#define USART_NERR_FLAG UINT32_C(0x04)
+#define USART_FERR_FLAG UINT32_C(0x02)
+#define USART_PERR_FLAG UINT32_C(0x01)
 #define USART_TDC_FLAG UINT32_C(0x40)
 
 typedef struct {

@@ -81,6 +81,7 @@ void at32_usart_init(at32_usart_priv_t *ptPriv,
     ptPriv->chTXFlag = USART_TXFLAG_IDLE;
     ptPriv->chRXFlag = USART_RXFLAG_IDLE;
     ptPriv->chRXFinishTime = 0;
+    atomic_init(&ptPriv->chRxLost, 0U);
 }
 
 /* Generic 1ms Timer Logic */
@@ -118,26 +119,37 @@ static int32_t at32_stream_Write(void *pPriv, const uint8_t *pchData, uint32_t w
     return i;
 }
 
-static int32_t at32_stream_Read(void *pPriv, uint8_t *pchBuf, uint32_t wLen)
+/**
+ * @brief Fetch one burst, dropping the snapshot on an RX fault.
+ * @param pPriv Port instance.
+ * @param pchBuf Foreground receive buffer.
+ * @param wLen Capacity in bytes.
+ * @return Trusted count or negative MDI status.
+ * @note The foreground owns the tail. New errors during discard stay set.
+ */
+static int32_t at32_stream_Read(void *pPriv, uint8_t *pchBuf,
+                                uint32_t wLen)
 {
     at32_usart_priv_t *ptPriv = (at32_usart_priv_t *)pPriv;
-    uint32_t i = 0;
-    uint16_t hwRead;
-
-    if (ptPriv->chRXFlag != USART_RXFLAG_FINISH) return 0;
-
-    do {
-        hwRead = mringbuf_Read(&ptPriv->tRxQueue, &pchBuf[i]);
-        if (hwRead > 0) {
-            i++;
-        }
-        if (i >= wLen) {
-            break;
-        }
-    } while (hwRead > 0);
-
-    ptPriv->chRXFlag = USART_RXFLAG_IDLE;
-    return i;
+    if (ptPriv == NULL || (wLen != 0U && pchBuf == NULL)) {
+        return MDI_STATUS_EINVAL;
+    }
+    if (wLen == 0U) {
+        return 0;
+    }
+    const uint16_t hwLimit = wLen > UINT16_MAX ? UINT16_MAX : (uint16_t)wLen;
+    uint16_t hwRead = 0U;
+    /* Only the IRQ and the timer own the idle-gap state. */
+    if (ptPriv->chRXFlag == USART_RXFLAG_FINISH) {
+        hwRead = mringbuf_ReadBulk(&ptPriv->tRxQueue, pchBuf, hwLimit);
+    }
+    if (atomic_exchange_explicit(&ptPriv->chRxLost, 0U,
+                                 memory_order_relaxed) != 0U) {
+        /* Discard the queued snapshot without touching the ISR's head. */
+        (void)mringbuf_ReadBulk(&ptPriv->tRxQueue, NULL, UINT16_MAX);
+        return MDI_STATUS_EIO;
+    }
+    return (int32_t)hwRead;
 }
 
 static int32_t at32_stream_IsBusy(void *pPriv)
@@ -161,9 +173,17 @@ void at32_usart_irq_handler(at32_usart_priv_t *ptPriv)
     usart_type *ptHW = ptPriv->ptUsart;
 
     if (ptHW->ctrl1_bit.rdbfien != RESET) {
-        if (usart_interrupt_flag_get(ptHW, USART_RDBF_FLAG) != RESET) {
-            uint8_t ch = usart_data_receive(ptHW);
-            mringbuf_Write(&ptPriv->tRxQueue, ch);
+        const uint32_t wErrors = USART_ROERR_FLAG | USART_PERR_FLAG |
+                                 USART_FERR_FLAG | USART_NERR_FLAG;
+        const uint32_t wStatus = ptHW->sts;
+        if ((wStatus & (USART_RDBF_FLAG | wErrors)) != 0U) {
+            /* One STS/DT sequence consumes data and clears any RX error. */
+            const uint8_t chByte = (uint8_t)usart_data_receive(ptHW);
+            if ((wStatus & wErrors) != 0U ||
+                mringbuf_Write(&ptPriv->tRxQueue, chByte) == 0U) {
+                atomic_store_explicit(&ptPriv->chRxLost, 1U,
+                                      memory_order_relaxed);
+            }
             ptPriv->chRXFinishTime = USART_DELAYTIME;
             ptPriv->chRXFlag = USART_RXFLAG_BUSY;
         }

@@ -3,6 +3,7 @@
 
 #include "at32f421.h"
 #include "mringbuf.h"
+#include <stdatomic.h>
 #include "at32f421_usart.h"
 
 typedef struct {
@@ -12,6 +13,7 @@ typedef struct {
     volatile uint8_t chTXFlag;
     volatile uint8_t chRXFlag;
     volatile uint8_t chRXFinishTime;
+    atomic_uchar chRxLost;
 } at32_usart_priv_t;
 
 /* Generic USART Handlers */

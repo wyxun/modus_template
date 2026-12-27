@@ -2,6 +2,7 @@
 #define __PORT_MDI_H__
 
 #include "mringbuf.h"
+#include <stdatomic.h>
 
 #define USART_RXFLAG_IDLE       0
 #define USART_RXFLAG_BUSY       1
@@ -18,6 +19,7 @@ typedef struct {
     volatile uint8_t chTXFlag;
     volatile uint8_t chRXFlag;
     volatile uint8_t chRXFinishTime;
+    atomic_uchar chRxLost;
 } ch592_usart_priv_t;
 
 /* 串口驱动的核心处理接口 */
