@@ -35,7 +35,7 @@ endif
 TARGET = template
 
 TARGET_CHIP ?= stm32g431
-CLASS_SOURCES = class/template_class.c template_driver.c
+CLASS_SOURCES = class/template_class.c class/template_driver.c
 
 MFOC_BOARD_DIR ?= peripheral/$(TARGET_CHIP)/mfoc
 include target/$(TARGET_CHIP)/target.mk
@@ -314,6 +314,11 @@ endif
 # ------------------------------------------------------------------------------
 BUILD_CONFIG_SIGNATURE = target_$(TARGET_CHIP)-build_$(BUILD)-num_$(MFOC_NUMERIC)\
                         -mod_$(MODUS_ENABLE)$(TARGET_CONFIG_SIGNATURE)
+BUILD_CONFIG_SIGNATURE += -shell_$(MSHELL_ENABLE)-log_$(MODUS_USE_LOG)-wave_$(MWAVEFORM_ENABLE)
+# Both "-D NAME" and "-DNAME" select the same console.
+config_defs := $(subst -D ,-D,$(subst -U ,-U,$(strip $(C_DEFS))))
+BUILD_CONFIG_SIGNATURE += $(filter -DUSERCONFIG_MSHELL_ON_SERIAL              \
+    -DUSERCONFIG_MSHELL_ON_SERIAL=% -UUSERCONFIG_MSHELL_ON_SERIAL,$(config_defs))
 ifeq ($(mfoc_comm_selected),1)
     BUILD_CONFIG_SIGNATURE += -commissioning
 endif

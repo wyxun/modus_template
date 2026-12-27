@@ -2,8 +2,9 @@
 .global HardFault_Handler
 .align 2
 HardFault_Handler:
-    /* 1. 自动在栈上分配 124 字节以存储通用寄存器快照 x1-x31 */
-    addi sp, sp, -124
+#if MSHELL_ENABLE
+    /* 保留寄存器快照的偏移，调用 C 函数前维持栈的 16 字节对齐。 */
+    addi sp, sp, -128
     sw x1, 0(sp)
     sw x3, 4(sp)
     sw x4, 8(sp)
@@ -35,17 +36,18 @@ HardFault_Handler:
     sw x30, 112(sp)
     sw x31, 116(sp)
 
-    /* 2. 原子提取 RISC-V 异常状态寄存器 (CSR) */
+    /* RISC-V 异常状态寄存器 (CSR) */
     csrr t0, mcause
     csrr t1, mepc
     csrr t2, mtval
 
-    /* 3. 传递核心现场参数 (a0=sp, a1=mepc, a2=mcause, a3=mtval) 并调用诊断 */
+    /* mdebug_riscv_DumpException(sp, mepc, mcause, mtval) */
     mv a0, sp
     mv a1, t1
     mv a2, t0
     mv a3, t2
     call mdebug_riscv_DumpException
+#endif
 
 _fault_hang:
     j _fault_hang

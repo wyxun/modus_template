@@ -8,7 +8,9 @@
 
 /* Route mshell through serial MDI (UART) instead of default RTT.
  * Enable for chips that don't have a debug probe connected (e.g. CH592). */
-#define USERCONFIG_MSHELL_ON_SERIAL 0
+#ifndef USERCONFIG_MSHELL_ON_SERIAL
+#   define USERCONFIG_MSHELL_ON_SERIAL 0
+#endif
 
 /* 最大注册命令数（含内置命令），覆盖 mshell.h 默认的 16 */
 #define MSHELL_MAX_CMDS             32

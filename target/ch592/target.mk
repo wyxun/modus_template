@@ -7,7 +7,7 @@
 CPU_FLAGS = -march=rv32imac -mabi=ilp32
 
 # Chip preprocessor defines
-C_DEFS += -DCH592 -D__riscv -DUSERCONFIG_MSHELL_ON_SERIAL=1
+C_DEFS += -DCH592 -D__riscv
 
 # CMSIS / Peripheral Library Paths
 CHIPLIB_ROOT = vendor/riscv/ch592/EVT/EXAM/SRC
@@ -18,6 +18,9 @@ TARGET_INCLUDES = -I$(CHIPLIB_ROOT)/StdPeriphDriver/inc -I$(CHIPLIB_ROOT)/RVMSIS
 LDSCRIPT     = target/ch592/CH592_FLASH.ld
 STARTUP_S    = target/ch592/startup_CH592.S target/ch592/ch592_exception.S
 IT_C         = target/ch592/ch592_it.c
+
+# The strong trap handler remains present when MODUS omits mdebug_riscv.c.
+%/ch592_exception.o: private ASFLAGS += $(filter -DMSHELL_ENABLE=%,$(MODUS_CFLAGS))
 
 # Chip core sources (scanned automatically via PERIPHERAL_SOURCES)
 CHIP_SOURCES = \

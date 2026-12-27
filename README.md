@@ -13,7 +13,7 @@ G431 默认选 2804 和 Flux，F413 默认选 5562、24 V 和 Hall。
 选择 G431 反馈。更换电机后应重新核对基值、整定和位置校准。
 宿主集成测试运行 `pwsh -File tools/mfoc_tests/run_integration_tests.ps1`。
 
-本工程是一个面向 ARM Cortex-M（当前支持 STM32G431 与 AT32F421，支持多芯片无缝扩展）的纯裸机抽象开发模板。
+当前模板包含 STM32G431、AT32F413、AT32F407、AT32F421 和 CH592 五个裸机目标。此次固定 MODUS `45e42b6`（0.6.1.8 候选版）与 MFOC `885f075`。
 
 此外，本模板采用 **Git Submodule (子模块)** 机制来统一管理第三方依赖（包括 CMSIS 核心库、厂家芯片库代码、以及 MODUS 框架本身）。这也是目前业界的主流演进趋势：**后续所有原厂固件库和第三方组件都直接通过 Git 仓库的形式被项目引用和同步更新**，告别手工复制粘贴代码。
 
@@ -199,6 +199,25 @@ TARGET_CHIP ?= at32f421
 | Debug-Rel（默认） | `BUILD=debug-rel` | `-Os` | 开启 |
 | Release | `BUILD=release` | `-Os` | 关闭 |
 
+### 串口 Shell 的输入边界
+
+默认使用 RTT。通过 [userconfig.h](src/userconfig.h) 的 `USERCONFIG_MSHELL_ON_SERIAL` 选用串口。例如在模板根目录用 GNU Make 对 AT32F407 强制重编串口调试版。
+
+```powershell
+mingw32-make -B TARGET_CHIP=at32f407 BUILD=debug-rel "--eval=C_DEFS+=-DUSERCONFIG_MSHELL_ON_SERIAL=1"
+```
+
+串口版要求 MODUS 支持 [`MSHELL_READ_LOST`](modus/docs/mdebug/mshell.md)。G431、F413 使用 MDI 字节流的 `MDI_OVERRUN` 并排空旧队列。F407、F421、CH592 的适配器丢弃不可信的接收数据后返回 `MDI_STATUS_EIO`。普通无数据不触发丢失。Shell 丢弃受损行直到下一次可信的 CR 或 LF。出现 `Input data lost.` 后确认提示符，再重输整行。缓冲区里的旧换行不能作为恢复点。硬件未报告的合法 ASCII 替换仍不可检测。非 DMA 接收还应实测最坏中断响应，验证读取状态与取走数据之间到来的溢出能否保留错误标志。
+
+AT32F407 的 USART2 使用 115200 8N1。DMA1 通道 3 循环接收 256 字节，半满和全满中断只记录进度，前台直接取数据。未读量达到 256 字节、边界事件合并、串口或 DMA 报错时放弃本批数据，重新装载接收通道。USART2 只启用接收错误中断，正常收包无需空闲中断。接收由前台独占，调用时必须允许 USART2 错误中断抢占前台。通道 4 仍用于发送。
+
+```powershell
+python -B tools/tests/test_uart_shell.py
+python -B tools/tests/test_f407_dma.py
+```
+
+这两项主机测试分别检查 Shell 适配和 F407 接收边界。真实串口的错误时序、总线负载和重装窗口需用板卡验收。
+
 ## 5. 本机配置、编译与烧录
 
 团队共享 [config.local.mk.example](config.local.mk.example)。每个人的 `config.local.mk` 由 Git 忽略，用来指定本机的工具链目录、OpenOCD、探针和 RTT 端口。工具已在 `PATH` 时可以直接构建。使用厂商 OpenOCD 时，可执行文件和 scripts 应来自同一套发行包。
@@ -300,6 +319,13 @@ make TARGET_CHIP=at32f407 BUILD=debug rtt
 由于外设底层、核心 CMSIS、MODUS 均属于独立外链依赖仓库，采用子模块（Submodule）进行高度解耦管理。
 
 ### 8.1 首次克隆与极速更新
+
+若镜像不可用，可在检出的模板根目录按当前提交固定的版本直连 GitHub。以下命令只对本次拉取生效。
+
+```bash
+git -c url.https://github.com/.insteadOf=https://ghfast.top/https://github.com/ submodule update --init -- modus mfoc
+git -C modus -c url.https://github.com/.insteadOf=https://mirror.ghproxy.com/github.com/ submodule update --init -- lib/perf_counter lib/plooc
+```
 
 **首次克隆本仓库架构：**
 若要获得极速拉取体验，强烈建议使用国内镜像源克隆，且加上 `--recursive` 与限制深度 `--depth=1` 参数：
