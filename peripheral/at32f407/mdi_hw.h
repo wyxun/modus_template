@@ -30,7 +30,7 @@ typedef struct {
     mdi_gpio_t   *ptLedStatus;    /**< PD13, active-low (AT-START-F407 LED2) */
 
     /* ---------- Stream ---------- */
-    mdi_stream_t *ptSerial;       /**< USART1 PA9/PA10 (on-board ST-Link VCP) */
+    mdi_stream_t *ptSerial;       /**< USART2 on PA2 (TX) and PA3 (RX) */
 
 } mdi_hardware_t;
 

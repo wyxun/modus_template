@@ -3,7 +3,7 @@
  * @brief  Interrupt handlers (AT32F407 AT-START-F407)
  *
  * SysTick_Handler drives perf_counter + modus + USART 1ms tick.
- * USART1 is the only active peripheral IRQ.
+ * USART2 uses DMA1 channels 3 (RX) and 4 (TX).
  */
 
 #define CORE_DEBUG_OVERRIDE_FAULT_HANDLER
@@ -11,7 +11,6 @@
 #include "at32f403a_407_dma.h"
 #include "perf_counter.h"
 #include "mdebug_cm.h"
-#include "mdi.h"
 #include "mdi_hw.h"
 
 /* Exported by main.c */
@@ -55,7 +54,7 @@ void SysTick_Handler(void)
  *  AT32F407 Peripheral Interrupts
  * -------------------------------------------------------------------------- */
 
-/* ---- USART1 ---- */
+/* ---- USART ---- */
 void USART1_IRQHandler(void)        {}
 void USART2_IRQHandler(void)        { at32_usart_irq_handler(&s_tUsart2Priv); }
 
@@ -78,19 +77,13 @@ void DMA1_Channel2_IRQHandler(void)         {}
 
 void DMA1_Channel3_IRQHandler(void)
 {
-    if (dma_interrupt_flag_get(DMA1_HDT3_FLAG) != RESET || 
-        dma_interrupt_flag_get(DMA1_FDT3_FLAG) != RESET) {
-        dma_flag_clear(DMA1_GL3_FLAG);
-        extern void at32_usart_rx_dma_poll(void);
-        at32_usart_rx_dma_poll();
-    }
+    at32_usart_rx_dma_isr();
 }
 
 void DMA1_Channel4_IRQHandler(void)
 {
     if (dma_interrupt_flag_get(DMA1_FDT4_FLAG) != RESET) {
         dma_flag_clear(DMA1_GL4_FLAG);
-        extern void at32_usart_tx_dma_isr(void);
         at32_usart_tx_dma_isr();
     }
 }

@@ -1,6 +1,6 @@
 /**
  * @file   port_sys.c
- * @brief  AT32F407 AT-START-F407 system-level init (clock + USART1 + LED + SysTick)
+ * @brief  AT32F407 AT-START-F407 system init (clock, USART2, LED, SysTick)
  *
  * Clock: HEXT 8MHz / 2 × 60 = 240MHz SYSCLK (AT32F407 max)
  *        HCLK  = 240MHz
@@ -90,27 +90,22 @@ static void halusart2_Init(void)
     gpio_init_struct.gpio_pins = GPIO_PINS_3;
     gpio_init(GPIOA, &gpio_init_struct);
 
-    nvic_irq_enable(USART2_IRQn, 8, 0);
-
     usart_init(USART2, 115200, USART_DATA_8BITS, USART_STOP_1_BIT);
     usart_transmitter_enable(USART2, TRUE);
     usart_receiver_enable(USART2, TRUE);
     usart_parity_selection_config(USART2, USART_PARITY_NONE);
     usart_hardware_flow_control_set(USART2, USART_HARDWARE_FLOW_NONE);
 
-    /* Enable USART DMA RX/TX and the IDLE interrupt */
+    /* Poll DMA progress. Clearing IDLE via DT can steal the next byte. */
     usart_dma_transmitter_enable(USART2, TRUE);
     usart_dma_receiver_enable(USART2, TRUE);
-    usart_interrupt_enable(USART2, USART_IDLE_INT, TRUE);
+    at32_usart2_init();
+    usart_interrupt_enable(USART2, USART_ERR_INT, TRUE);
+    nvic_irq_enable(USART2_IRQn, 8, 0);
     usart_enable(USART2, TRUE);
 
     usart_flag_clear(USART2, USART_TDBE_FLAG);
     usart_flag_clear(USART2, USART_TDC_FLAG);
-    usart_flag_clear(USART2, USART_IDLEF_FLAG);
-
-    /* Bind USART2 to MDI stream instance */
-    extern void at32_usart2_init(void);
-    at32_usart2_init();
 }
 
 /* --------------------------------------------------------------------------

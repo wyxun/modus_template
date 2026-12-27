@@ -2,7 +2,7 @@
  * @file   port_mdi.c
  * @brief  AT32F407 MDI adapter — binds peripheral hardware to MDI objects
  *
- * USART1 interrupt-driven TX/RX ringbuf (same pattern as AT32F413).
+ * USART2 with circular RX DMA and queued TX DMA.
  * GPIO wrappers for status LED.
  */
 
@@ -15,14 +15,14 @@
 #include "port_mdi.h"
 
 /*============================================================================
- * AT32F407 USART1 adapter (optimized DMA-driven stream pattern)
+ * AT32F407 USART2 adapter (optimized DMA-driven stream pattern)
  *===========================================================================*/
 #define USART2_TX_BUFFER_SIZE  2048
-#define USART2_RX_BUFFER_SIZE  256
+#define USART2_RX_BUFFER_SIZE  256U
+#define USART2_RX_HALF_SIZE    (USART2_RX_BUFFER_SIZE / 2U)
 
-#define USART_RXFLAG_IDLE   0
-#define USART_RXFLAG_BUSY   1
-#define USART_RXFLAG_FINISH 2
+static const uint32_t s_wRxErrors = USART_ROERR_FLAG | USART_FERR_FLAG |
+                                     USART_NERR_FLAG | USART_PERR_FLAG;
 
 #define USART_TXFLAG_IDLE   0
 #define USART_TXFLAG_BUSY   1
@@ -35,7 +35,6 @@ static uint8_t s_chUsart2RxBuf[USART2_RX_BUFFER_SIZE];
 /* DMA TX flat buffer and state */
 static uint8_t s_chUsart2DmaTxBuf[512];
 static volatile bool s_bTxDmaActive = false;
-static uint32_t s_wRxReadPtr = 0;
 
 /* ---- GPIO wrappers ---- */
 
@@ -84,7 +83,7 @@ void at32_usart_dma_init(void)
     dma_default_para_init(&dma_init_struct);
     dma_init_struct.buffer_size = USART2_RX_BUFFER_SIZE;
     dma_init_struct.direction = DMA_DIR_PERIPHERAL_TO_MEMORY;
-    dma_init_struct.memory_base_addr = (uint32_t)s_chUsart2RxBuf;
+    dma_init_struct.memory_base_addr = (uint32_t)s_tUsart2Priv.pchRxBuf;
     dma_init_struct.memory_data_width = DMA_MEMORY_DATA_WIDTH_BYTE;
     dma_init_struct.memory_inc_enable = TRUE;
     dma_init_struct.peripheral_base_addr = (uint32_t)&USART2->dt;
@@ -135,24 +134,31 @@ void at32_usart_dma_init(void)
     dma_channel_enable(DMA1_CHANNEL4, FALSE);
 }
 
-void at32_usart_rx_dma_poll(void)
+/**
+ * @brief Record one completed half without consuming DMA bytes.
+ * @return None.
+ * @note DMA1 channel 3 IRQ only. Coalesced events hide complete turns.
+ */
+void at32_usart_rx_dma_isr(void)
 {
-    if (s_tUsart2Priv.ptUsart == NULL) return;
-    
-    // Disable USART2 IRQ to prevent re-entrancy during extraction
-    nvic_irq_disable(USART2_IRQn);
-    
-    uint16_t hwRemaining = dma_data_number_get(DMA1_CHANNEL3);
-    uint32_t wWritePtr = USART2_RX_BUFFER_SIZE - hwRemaining;
-    
-    while (s_wRxReadPtr != wWritePtr) {
-        uint8_t ch = s_chUsart2RxBuf[s_wRxReadPtr];
-        s_wRxReadPtr = (s_wRxReadPtr + 1) % USART2_RX_BUFFER_SIZE;
-        
-        mringbuf_Write(&s_tUsart2Priv.tRxQueue, ch);
+    at32_usart_priv_t *ptPriv = &s_tUsart2Priv;
+    const uint32_t wEdges = DMA1_HDT3_FLAG | DMA1_FDT3_FLAG;
+    const uint32_t wFlags = DMA1->sts & wEdges;
+    const uint32_t wBase = ptPriv->wRxBoundary;
+    const uint32_t wNext = wBase + USART2_RX_HALF_SIZE;
+    const uint32_t wExpected = (wBase % USART2_RX_BUFFER_SIZE == 0U)
+                             ? DMA1_HDT3_FLAG : DMA1_FDT3_FLAG;
+
+    if (wFlags == 0U) {
+        return;
     }
-    
-    nvic_irq_enable(USART2_IRQn, 8, 0);
+    /* A delayed W1C can hide a repeated edge. Its opposite stays set. */
+    dma_flag_clear(wFlags);
+    if (wFlags != wExpected || (DMA1->sts & wEdges) != 0U ||
+        wNext - ptPriv->wRxRead >= USART2_RX_BUFFER_SIZE) {
+        ptPriv->bRxLost = true;
+    }
+    ptPriv->wRxBoundary = wNext;
 }
 
 void at32_usart_tx_dma_start(void)
@@ -207,14 +213,17 @@ void at32_usart_init(at32_usart_priv_t *ptPriv,
                      uint8_t *pchTxBuf, uint32_t wTxBufSize,
                      uint8_t *pchRxBuf, uint32_t wRxBufSize)
 {
-    if (NULL == ptPriv || NULL == ptUsart) return;
-
+    if (ptPriv == NULL || ptUsart == NULL || pchRxBuf == NULL ||
+        wRxBufSize != USART2_RX_BUFFER_SIZE) {
+        return;
+    }
     ptPriv->ptUsart = ptUsart;
     mringbuf_Init(&ptPriv->tTxQueue, pchTxBuf, (uint16_t)wTxBufSize);
-    mringbuf_Init(&ptPriv->tRxQueue, pchRxBuf, (uint16_t)wRxBufSize);
     ptPriv->chTXFlag = USART_TXFLAG_IDLE;
-    ptPriv->chRXFlag = USART_RXFLAG_IDLE;
-    ptPriv->chRXFinishTime = 0;
+    ptPriv->pchRxBuf = pchRxBuf;
+    ptPriv->wRxBoundary = 0U;
+    ptPriv->wRxRead = 0U;
+    ptPriv->bRxLost = false;
 }
 
 void at32_usart_timer_1ms(at32_usart_priv_t *ptPriv)
@@ -238,21 +247,103 @@ static int32_t at32_stream_Write(void *pPriv, const uint8_t *pchData, uint32_t w
     return i;
 }
 
+/**
+ * @brief Snapshot committed bytes relative to the foreground cursor.
+ * @param ptPriv USART2 state.
+ * @return Available count, zero on a crossing, EIO on lost framing.
+ * @note A pending IRQ owns the boundary. Retry on the next poll.
+ */
+static int32_t _at32_usart_RxPending(const at32_usart_priv_t *ptPriv)
+{
+    const uint32_t wBase = ptPriv->wRxBoundary;
+    const uint16_t hwLeft = dma_data_number_get(DMA1_CHANNEL3);
+    const uint32_t wFlags = DMA1->sts;
+    const uint32_t wHalf = wFlags & (DMA1_HDT3_FLAG | DMA1_FDT3_FLAG);
+
+    if (ptPriv->bRxLost || (wFlags & DMA1_DTERR3_FLAG) != 0U ||
+        DMA1_CHANNEL3->ctrl_bit.chen == 0U) {
+        return MDI_STATUS_EIO;
+    }
+    if (hwLeft > USART2_RX_BUFFER_SIZE ||
+        wHalf == (DMA1_HDT3_FLAG | DMA1_FDT3_FLAG)) {
+        return MDI_STATUS_EIO;
+    }
+    if (wBase != ptPriv->wRxBoundary || wHalf != 0U) {
+        return 0;
+    }
+
+    /* Zero and the circular reload both designate slot zero. */
+    const uint32_t wPos = (USART2_RX_BUFFER_SIZE - hwLeft) %
+                          USART2_RX_BUFFER_SIZE;
+    const uint32_t wOffset = wPos % USART2_RX_HALF_SIZE;
+    const uint32_t wCount = wBase + wOffset - ptPriv->wRxRead;
+    if (wPos - wOffset != wBase % USART2_RX_BUFFER_SIZE ||
+        wCount >= USART2_RX_BUFFER_SIZE) {
+        return MDI_STATUS_EIO;
+    }
+    return (int32_t)wCount;
+}
+
+/**
+ * @brief Drop the entire failed snapshot, including any old delimiter.
+ * @param ptPriv USART2 state.
+ * @return None.
+ * @note Stop only RX DMA. A delayed stop keeps loss latched for retry.
+ */
+static void _at32_usart_DiscardRx(at32_usart_priv_t *ptPriv)
+{
+    ptPriv->bRxLost = true;
+    dma_channel_enable(DMA1_CHANNEL3, FALSE);
+    if (DMA1_CHANNEL3->ctrl_bit.chen != 0U) {
+        return;
+    }
+    dma_flag_clear(DMA1_GL3_FLAG);
+    ptPriv->wRxBoundary = 0U;
+    ptPriv->wRxRead = 0U;
+    dma_data_number_set(DMA1_CHANNEL3, USART2_RX_BUFFER_SIZE);
+    /* Leave any new error latched if it preempts the rearm. */
+    ptPriv->bRxLost = false;
+    (void)ptPriv->ptUsart->sts;
+    (void)usart_data_receive(ptPriv->ptUsart);
+    dma_channel_enable(DMA1_CHANNEL3, TRUE);
+}
+
+/**
+ * @brief Consume one bounded snapshot directly from circular RX DMA.
+ * @param pPriv USART2 state.
+ * @param pchBuf Destination. Ignore its contents on a nonpositive result.
+ * @param wLen Byte limit.
+ * @return Read count or EIO if any bytes might have been lost.
+ * @note Validate again after copying in case DMA overtook the reader.
+ */
 static int32_t at32_stream_Read(void *pPriv, uint8_t *pchBuf, uint32_t wLen)
 {
     at32_usart_priv_t *ptPriv = (at32_usart_priv_t *)pPriv;
-    uint32_t i = 0;
-    uint16_t hwRead;
+    uint32_t wCount = 0U;
 
-    at32_usart_rx_dma_poll();
-
-    do {
-        hwRead = mringbuf_Read(&ptPriv->tRxQueue, &pchBuf[i]);
-        if (hwRead > 0) i++;
-        if (i >= wLen) break;
-    } while (hwRead > 0);
-
-    return i;
+    if (ptPriv == NULL || ptPriv->ptUsart == NULL ||
+        pchBuf == NULL || wLen == 0U) {
+        return 0;
+    }
+    int32_t nReady = _at32_usart_RxPending(ptPriv);
+    if (nReady > 0) {
+        const uint32_t wStart = ptPriv->wRxRead;
+        wCount = (uint32_t)nReady < wLen ? (uint32_t)nReady : wLen;
+        for (uint32_t wIndex = 0U; wIndex < wCount; ++wIndex) {
+            const uint32_t wPos = (wStart + wIndex) % USART2_RX_BUFFER_SIZE;
+            pchBuf[wIndex] = ptPriv->pchRxBuf[wPos];
+        }
+        nReady = _at32_usart_RxPending(ptPriv);
+    }
+    if (nReady == MDI_STATUS_EIO) {
+        _at32_usart_DiscardRx(ptPriv);
+        return MDI_STATUS_EIO;
+    }
+    if (nReady == 0) {
+        return 0;
+    }
+    ptPriv->wRxRead += wCount;
+    return (int32_t)wCount;
 }
 
 static int32_t at32_stream_IsBusy(void *pPriv)
@@ -268,30 +359,18 @@ static mdi_stream_t s_tStreamSerial = {
     .fnIsBusy = at32_stream_IsBusy,
 };
 
+/**
+ * @brief Preserve an observed USART error for the next foreground read.
+ * @param ptPriv USART2 state.
+ * @return None.
+ * @note With DMA running, only the error IRQ may start STS/DT clearing.
+ */
 void at32_usart_irq_handler(at32_usart_priv_t *ptPriv)
 {
-    if (NULL == ptPriv || NULL == ptPriv->ptUsart) return;
-    usart_type *ptHW = ptPriv->ptUsart;
-
-    /* 清除可能发生的溢出与帧错误，防止接收锁死 */
-    if (usart_flag_get(ptHW, USART_ROERR_FLAG) != RESET ||
-        usart_flag_get(ptHW, USART_FERR_FLAG) != RESET ||
-        usart_flag_get(ptHW, USART_NERR_FLAG) != RESET ||
-        usart_flag_get(ptHW, USART_PERR_FLAG) != RESET) {
-        usart_flag_clear(ptHW, USART_ROERR_FLAG);
-        usart_flag_clear(ptHW, USART_FERR_FLAG);
-        usart_flag_clear(ptHW, USART_NERR_FLAG);
-        usart_flag_clear(ptHW, USART_PERR_FLAG);
-        (void)usart_data_receive(ptHW);
-    }
-
-    if (ptHW->ctrl1_bit.idleien != RESET) {
-        if (usart_flag_get(ptHW, USART_IDLEF_FLAG) != RESET) {
-            /* Clear IDLE flag by reading STS and then DT */
-            (void)ptHW->sts;
-            (void)ptHW->dt;
-            at32_usart_rx_dma_poll();
-        }
+    if (ptPriv != NULL && ptPriv->ptUsart != NULL &&
+        (ptPriv->ptUsart->sts & s_wRxErrors) != 0U) {
+        ptPriv->bRxLost = true;
+        (void)usart_data_receive(ptPriv->ptUsart);
     }
 }
 
